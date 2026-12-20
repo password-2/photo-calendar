@@ -120,6 +120,15 @@ dialog h2 { margin: 0 0 12px; font-size: 18px; }
 .exprow { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 13px; }
 .exprow span { flex: 1; }
 #btnOriginals { background: #611; border-color: #a33; }
+.lowb { position: absolute; left: 4px; top: 4px; z-index: 3; pointer-events: none; background: var(--red); color: #fff;
+  font: bold 11px/16px -apple-system, sans-serif; padding: 0 4px; border-radius: 3px; }
+.pthumb .plow { position: absolute; right: 3px; bottom: 3px; background: var(--red); color: #fff; font: bold 10px/14px -apple-system, sans-serif;
+  padding: 0 3px; border-radius: 3px; }
+.ptile .slow { color: #f66; font-weight: bold; margin-left: 3px; }
+.ptile.haslow .mini { outline-color: var(--red); }
+.presets { display: flex; gap: 10px; flex-wrap: wrap; }
+.presets .btn { flex-direction: column; padding: 8px 10px; gap: 4px; }
+.presets svg { width: 64px; height: 45px; }
 .origrow { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: 13px; }
 .origrow img { width: 52px; height: 52px; object-fit: cover; border-radius: 6px; flex: none; }
 .origrow div { flex: 1; }
@@ -138,7 +147,7 @@ dialog h2 { margin: 0 0 12px; font-size: 18px; }
 
 <script>
 /* ================= Error log (own script tag, so it still works if the main script fails to parse) ================= */
-const BUILD = '2026-12-20 15:40 step 5';
+const BUILD = '2026-12-20 15:55 steps 6-7';
 // The log is kept in localStorage, so it survives a tab crash or reload.
 const LOG = [], LOG_KEY = 'pc_log', BUSY_KEY = 'pc_busy';
 function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -175,7 +184,7 @@ window.addEventListener('unhandledrejection', e => { const r = e.reason; log('Pr
   <label class="btn" for="fileInput">Add photo</label>
   <input class="vh" type="file" id="fileInput" accept="image/*" multiple>
   <span class="seg"><button class="btn" id="modeFrame">Frame</button><button class="btn on" id="modePhoto">Photo</button></span>
-  <button class="btn" id="btnPreset">1-up</button>
+  <button class="btn" id="btnPreset">Layout</button>
   <button class="btn" id="btnGrid">Grid</button>
   <button class="btn" id="btnAddFrame">+ Frame</button>
   <button class="btn" id="btnDelete">Delete</button>
@@ -221,6 +230,17 @@ window.addEventListener('unhandledrejection', e => { const r = e.reason; log('Pr
   <div class="row"><button class="btn primary" id="btnShare" disabled>Share</button><button class="btn" id="btnDownload" disabled>Download</button></div>
   <div id="expList"></div>
   <div class="row"><span class="grow"></span><button class="btn" id="btnExpClose">Close</button></div>
+</dialog>
+
+<dialog id="dlgPresets">
+  <h2>Layout for this page</h2>
+  <p class="dhint">Replaces this page's frames; its photos move into the new frames in order. Gutter is in Settings.</p>
+  <div class="presets">
+    <button class="btn" data-preset="1up"><svg viewBox="0 0 64 45"><rect x="0" y="0" width="64" height="45" fill="#9cf"/></svg>1-up</button>
+    <button class="btn" data-preset="2up"><svg viewBox="0 0 64 45"><rect x="0" y="0" width="31" height="45" fill="#9cf"/><rect x="33" y="0" width="31" height="45" fill="#9cf"/></svg>2-up</button>
+    <button class="btn" data-preset="1big2"><svg viewBox="0 0 64 45"><rect x="0" y="0" width="41" height="45" fill="#9cf"/><rect x="43" y="0" width="21" height="21.5" fill="#9cf"/><rect x="43" y="23.5" width="21" height="21.5" fill="#9cf"/></svg>1 big + 2 small</button>
+  </div>
+  <div class="row"><span class="grow"></span><button class="btn" id="btnPresetClose">Close</button></div>
 </dialog>
 
 <dialog id="dlgOriginals">
@@ -601,7 +621,8 @@ function renderPage() {
     const d = document.createElement('div'); d.className = 'frame'; d.dataset.id = f.id;
     const img = document.createElement('img'); img.draggable = false; img.alt = '';
     const hint = document.createElement('div'); hint.className = 'hint'; hint.textContent = 'Add photo';
-    d.append(img, hint);
+    const low = document.createElement('span'); low.className = 'lowb'; low.textContent = 'LOW'; low.hidden = true;
+    d.append(img, low, hint);
     updateFrameEl(d, f);
     return d;
   }));
@@ -627,6 +648,10 @@ function renderStrip() {
       mini.append(d);
     }
     const lab = document.createElement('span'); lab.textContent = pageLabel(p);
+    if (p.frames.some(f => f.image && isLow(project.images[f.image.ref]))) {
+      t.classList.add('haslow');
+      const l = document.createElement('span'); l.className = 'slow'; l.textContent = 'LOW'; lab.append(l);
+    }
     t.append(mini, lab);
     t.addEventListener('click', () => gotoPage(i));
     return t;
@@ -654,6 +679,7 @@ function renderPool() {
     const del = document.createElement('button'); del.className = 'del'; del.textContent = '\u00d7'; del.title = 'Remove photo';
     del.addEventListener('click', safe(async e => { e.stopPropagation(); await deleteImage(im.id); }));
     t.append(img, cnt, del);
+    if (isLow(im)) { const l = document.createElement('span'); l.className = 'plow'; l.textContent = 'LOW'; t.append(l); }
     t.addEventListener('pointerdown', e => poolDown(e, im.id));
     t.addEventListener('pointermove', poolMove);
     t.addEventListener('pointerup', safe(poolUp));
@@ -832,7 +858,8 @@ function updateFrameEl(d, f) {
     const c = f.image.crop;
     Object.assign(img.style, { width: 100 / c.w + '%', height: 100 / c.h + '%', left: -c.x / c.w * 100 + '%', top: -c.y / c.h * 100 + '%' });
     img.hidden = false; hint.hidden = true;
-  } else { img.hidden = true; hint.hidden = false; }
+    d.children[1].hidden = !isLow(project.images[f.image.ref]);
+  } else { img.hidden = true; hint.hidden = false; d.children[1].hidden = true; }
 }
 function updateFrame(f) { const d = frameEl(f.id); if (d) updateFrameEl(d, f); if (f.id === state.sel) renderHandles(); }
 function renderHandles() {
@@ -909,16 +936,28 @@ function setMode(m) {
   for (const d of els.frames.children) d.classList.toggle('photo', m === 'photo');
   renderHandles();
 }
-// Preset 1-up: one full-bleed frame; keeps the first photo on the page (same centre and zoom).
-async function preset1up() {
-  const page = curPage(), keep = page.frames.find(f => f.image) || null;
-  const f = { id: uid('f'), x: 0, y: 0, w: 1, h: 1, image: null };
-  if (keep) {
-    const img = project.images[keep.image.ref];
-    f.image = { ref: keep.image.ref, crop: refitCrop(img, frameAspect(page, keep), frameAspect(page, f), keep.image.crop) };
+// Presets (step 7): replace the page's frames; photos move into the new frames in order, same centre and zoom.
+// Gutter is a fraction of page width; between stacked frames it's converted so the physical gap matches.
+function presetFrames(kind, page) {
+  const { pxW, pxH } = pageSize(page), g = project.settings.gutter, gh = g * pxW / pxH;
+  const F = (x, y, w, h) => ({ id: uid('f'), x, y, w, h, image: null });
+  if (kind === '2up') return [F(0, 0, (1 - g) / 2, 1), F((1 + g) / 2, 0, (1 - g) / 2, 1)];
+  if (kind === '1big2') {
+    const L = 2 / 3 - g / 2, R0 = 2 / 3 + g / 2, hh = (1 - gh) / 2;
+    return [F(0, 0, L, 1), F(R0, 0, 1 - R0, hh), F(R0, (1 + gh) / 2, 1 - R0, hh)];
   }
-  page.frames = [f]; state.sel = f.id;
+  return [F(0, 0, 1, 1)];
+}
+function applyPreset(kind) {
+  const page = curPage(), old = page.frames.filter(f => f.image), nf = presetFrames(kind, page);
+  nf.forEach((f, i) => {
+    const o = old[i]; if (!o) return;
+    f.image = { ref: o.image.ref, crop: refitCrop(project.images[o.image.ref], frameAspect(page, o), frameAspect(page, f), o.image.crop) };
+  });
+  page.frames = nf; state.sel = nf[0].id;
+  if (els.dlgPresets.open) els.dlgPresets.close();
   renderPage(); changed();
+  log('Layout ' + kind + ' on ' + page.id);
 }
 
 function placeImage(page, f, imgId) {
@@ -1359,7 +1398,7 @@ async function boot() {
                     'logPanel', 'logText', 'logCopy', 'logClear', 'logClose', 'modeFrame', 'modePhoto', 'btnPreset',
                     'saved', 'dlgExport', 'expStatus', 'expProg', 'btnRender', 'btnShare', 'btnDownload', 'expList',
                     'btnExpClose', 'btnRenderOne', 'strip', 'pool', 'btnAddFrame', 'btnDelete', 'handles', 'guides', 'grid', 'btnGrid', 'btnReplace', 'replaceInput', 'btnOriginals', 'dlgOriginals',
-                    'origHint', 'origList', 'btnOrigClose']) els[id] = document.getElementById(id);
+                    'origHint', 'origList', 'btnOrigClose', 'dlgPresets', 'btnPresetClose']) els[id] = document.getElementById(id);
   els.build.textContent = BUILD;
   renderLog();
 
@@ -1373,7 +1412,9 @@ async function boot() {
   }));
   els.modeFrame.addEventListener('click', () => setMode('frame'));
   els.modePhoto.addEventListener('click', () => setMode('photo'));
-  els.btnPreset.addEventListener('click', safe(preset1up));
+  els.btnPreset.addEventListener('click', () => els.dlgPresets.showModal());
+  for (const b of els.dlgPresets.querySelectorAll('[data-preset]')) b.addEventListener('click', safe(() => applyPreset(b.dataset.preset)));
+  els.btnPresetClose.addEventListener('click', () => els.dlgPresets.close());
   els.btnGrid.addEventListener('click', safe(cycleGrid));
   els.btnReplace.addEventListener('click', startReplaceFrame);
   els.replaceInput.addEventListener('change', safe(onReplacePicked));
