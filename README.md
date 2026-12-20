@@ -66,6 +66,10 @@ gestures, export, boot.
 - Build stamp (`BUILD`) shows in the status line. GitHub Pages is cached by Safari
   for ~10 minutes: open with `?v=<anything new>` to get the latest.
 
+## Backlog
+
+See [BACKLOG.md](BACKLOG.md): feedback from making the 2027 calendar, unchecked items, next changes, v2.
+
 ## v1 decisions that differ from the original brief
 
 - The 1-up / 2-up / 1 big + 2 small presets became the grid + gutter toggle
