@@ -56,6 +56,18 @@ body {
 .frame .hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #666; font-size: 16px; pointer-events: none; }
 .frame.sel::after { content: ""; position: absolute; inset: 0; border: 3px solid var(--blue); pointer-events: none; z-index: 2; }
 .frame.sel.photo::after { border-color: var(--orange); }
+#handles { position: absolute; pointer-events: none; z-index: 7; }
+.handle { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; pointer-events: auto; touch-action: none; }
+.handle::after { content: ""; position: absolute; left: 15px; top: 15px; width: 14px; height: 14px; box-sizing: border-box;
+  background: #fff; border: 2px solid var(--blue); border-radius: 3px; }
+.handle[data-dir=nw] { left: 0; top: 0; cursor: nwse-resize; }   .handle[data-dir=n] { left: 50%; top: 0; cursor: ns-resize; }
+.handle[data-dir=ne] { left: 100%; top: 0; cursor: nesw-resize; } .handle[data-dir=e] { left: 100%; top: 50%; cursor: ew-resize; }
+.handle[data-dir=se] { left: 100%; top: 100%; cursor: nwse-resize; } .handle[data-dir=s] { left: 50%; top: 100%; cursor: ns-resize; }
+.handle[data-dir=sw] { left: 0; top: 100%; cursor: nesw-resize; } .handle[data-dir=w] { left: 0; top: 50%; cursor: ew-resize; }
+#guides { position: absolute; inset: 0; pointer-events: none; z-index: 6; }
+.guide { position: absolute; background: #0ff; }
+.guide.v { top: -25%; bottom: -25%; width: 1px; margin-left: -0.5px; }
+.guide.h { left: -25%; right: -25%; height: 1px; margin-top: -0.5px; }
 /* Trim line, plus dimming of anything outside the page (overflow) */
 #trim { position: absolute; inset: 0; pointer-events: none; z-index: 5;
   outline: 2px solid var(--red); box-shadow: 0 0 0 100vmax rgba(60, 60, 60, .55); }
@@ -116,7 +128,7 @@ dialog h2 { margin: 0 0 12px; font-size: 18px; }
 
 <script>
 /* ================= Error log (own script tag, so it still works if the main script fails to parse) ================= */
-const BUILD = '2026-12-20 14:40 step 3e';
+const BUILD = '2026-12-20 15:00 step 4';
 // The log is kept in localStorage, so it survives a tab crash or reload.
 const LOG = [], LOG_KEY = 'pc_log', BUSY_KEY = 'pc_busy';
 function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -165,7 +177,8 @@ window.addEventListener('unhandledrejection', e => { const r = e.reason; log('Pr
 </header>
 <nav id="strip"></nav>
 <main id="work">
-  <div id="page"><div id="frames"></div><div id="trim"></div></div>
+  <div id="page"><div id="frames"></div><div id="trim"></div><div id="guides"></div>
+    <div id="handles" hidden><div class="handle" data-dir="nw"></div><div class="handle" data-dir="n"></div><div class="handle" data-dir="ne"></div><div class="handle" data-dir="e"></div><div class="handle" data-dir="se"></div><div class="handle" data-dir="s"></div><div class="handle" data-dir="sw"></div><div class="handle" data-dir="w"></div></div></div>
 </main>
 <div id="pool"></div>
 <footer id="info"></footer>
@@ -570,7 +583,7 @@ function renderPage() {
     updateFrameEl(d, f);
     return d;
   }));
-  renderInfo(); renderStrip(); renderPool();
+  renderInfo(); renderStrip(); renderPool(); renderHandles();
 }
 
 function pageLabel(p) { return p.id === '00_cover' ? 'Cover' : p.id.slice(3, 4).toUpperCase() + p.id.slice(4); }
@@ -709,12 +722,23 @@ function updateFrameEl(d, f) {
     img.hidden = false; hint.hidden = true;
   } else { img.hidden = true; hint.hidden = false; }
 }
-function updateFrame(f) { const d = frameEl(f.id); if (d) updateFrameEl(d, f); }
+function updateFrame(f) { const d = frameEl(f.id); if (d) updateFrameEl(d, f); if (f.id === state.sel) renderHandles(); }
+function renderHandles() {
+  const f = selFrame(), show = !!f && state.mode === 'frame';
+  els.handles.hidden = !show;
+  if (show) Object.assign(els.handles.style, { left: f.x * 100 + '%', top: f.y * 100 + '%', width: f.w * 100 + '%', height: f.h * 100 + '%' });
+}
+function showGuides(list) {
+  els.guides.replaceChildren(...list.map(([k, v]) => {
+    const g = document.createElement('div'); g.className = 'guide ' + k;
+    g.style[k === 'v' ? 'left' : 'top'] = v * 100 + '%'; return g;
+  }));
+}
 
 function selectFrame(id) {
   state.sel = id;
   for (const d of els.frames.children) d.classList.toggle('sel', d.dataset.id === id);
-  renderInfo(); renderPool();
+  renderInfo(); renderPool(); renderHandles();
 }
 
 function renderInfo() {
@@ -755,6 +779,7 @@ function setMode(m) {
   els.modeFrame.classList.toggle('on', m === 'frame');
   els.modePhoto.classList.toggle('on', m === 'photo');
   for (const d of els.frames.children) d.classList.toggle('photo', m === 'photo');
+  renderHandles();
 }
 // Preset 1-up: one full-bleed frame; keeps the first photo on the page (same centre and zoom).
 async function preset1up() {
@@ -816,7 +841,8 @@ function startGesture() {
   if (pts.length >= 2) {
     const [a, b] = pts;
     gest = { id: f.id, rect, page, pinch: true, dist: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
-  } else if (pts.length === 1) gest = { id: f.id, rect, page, pinch: false, x: pts[0].x, y: pts[0].y };
+  } else if (pts.length === 1) gest = { id: f.id, rect, page, pinch: false, x: pts[0].x, y: pts[0].y,
+                                        x0: pts[0].x, y0: pts[0].y, f0: { x: f.x, y: f.y, w: f.w, h: f.h } };
   else gest = null;
 }
 function onDown(e) {
@@ -824,14 +850,22 @@ function onDown(e) {
   e.preventDefault();
   try { els.work.setPointerCapture(e.pointerId); } catch (_) {}
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  const handle = e.target.closest('.handle');
+  if (ptrs.size === 1 && handle && state.mode === 'frame' && selFrame()) { startResize(handle.dataset.dir, e); return; }
   if (ptrs.size === 1) { const fe = e.target.closest('.frame'); selectFrame(fe ? fe.dataset.id : null); }
   startGesture();
+}
+function startResize(dir, e) {
+  const f = selFrame(), page = curPage();
+  gest = { id: f.id, resize: dir, page: els.page.getBoundingClientRect(), x0: e.clientX, y0: e.clientY,
+           f0: { x: f.x, y: f.y, w: f.w, h: f.h }, a0: frameAspect(page, f), crop0: f.image ? Object.assign({}, f.image.crop) : null };
 }
 function onMove(e) {
   if (!ptrs.has(e.pointerId)) return;
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (!gest) return;
   const f = frameById(gest.id); if (!f) return;
+  if (gest.resize) { resizeTo(f, gest, e.clientX, e.clientY); return; }
   const pts = [...ptrs.values()];
   if (gest.pinch && pts.length >= 2) {
     const [a, b] = pts, dist = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
@@ -844,8 +878,48 @@ function onMove(e) {
     const dx = e.clientX - gest.x, dy = e.clientY - gest.y;
     gest.x = e.clientX; gest.y = e.clientY;
     if (state.mode === 'photo') photoPan(f, dx / gest.rect.width, dy / gest.rect.height);
-    else frameMove(f, dx / gest.page.width, dy / gest.page.height);
+    else frameMoveTo(f, gest, e.clientX, e.clientY);
   }
+}
+
+// Snapping: frame edges lock exactly onto the trim (0, 1) and other frames' edges within snapPx screen px.
+function snapLines(page, exceptId) {
+  const xs = [0, 1], ys = [0, 1];
+  for (const o of page.frames) if (o.id !== exceptId) { xs.push(o.x, o.x + o.w); ys.push(o.y, o.y + o.h); }
+  return { xs, ys };
+}
+function snapValue(v, lines, tol) {
+  let best = null, bd = tol;
+  for (const l of lines) { const d = Math.abs(v - l); if (d <= bd) { bd = d; best = l; } }
+  return best;
+}
+// Move from the gesture's start position (cumulative, so a snapped edge lets go once you pull past the threshold).
+function frameMoveTo(f, g, cx, cy) {
+  const pr = g.page, sp = project.settings.snapPx, { xs, ys } = snapLines(curPage(), f.id), guides = [];
+  let x = g.f0.x + (cx - g.x0) / pr.width, y = g.f0.y + (cy - g.y0) / pr.height;
+  const l = snapValue(x, xs, sp / pr.width), r = snapValue(x + f.w, xs, sp / pr.width);
+  if (l !== null && (r === null || Math.abs(l - x) <= Math.abs(r - x - f.w))) { x = l; guides.push(['v', l]); }
+  else if (r !== null) { x = r - f.w; guides.push(['v', r]); }
+  const t = snapValue(y, ys, sp / pr.height), b = snapValue(y + f.h, ys, sp / pr.height);
+  if (t !== null && (b === null || Math.abs(t - y) <= Math.abs(b - y - f.h))) { y = t; guides.push(['h', t]); }
+  else if (b !== null) { y = b - f.h; guides.push(['h', b]); }
+  f.x = clamp(x, 0.05 - f.w, 0.95); f.y = clamp(y, 0.05 - f.h, 0.95);
+  showGuides(guides); updateFrame(f); changed();
+}
+// Handle drag: move the chosen edges (snapped), then refit the crop at the same centre and relative zoom.
+function resizeTo(f, g, cx, cy) {
+  const page = curPage(), pr = g.page, sp = project.settings.snapPx, { xs, ys } = snapLines(page, f.id), guides = [];
+  const dx = (cx - g.x0) / pr.width, dy = (cy - g.y0) / pr.height, MIN = 0.03;
+  const sx = v => { const s = snapValue(v, xs, sp / pr.width); if (s === null) return v; guides.push(['v', s]); return s; };
+  const sy = v => { const s = snapValue(v, ys, sp / pr.height); if (s === null) return v; guides.push(['h', s]); return s; };
+  let L = g.f0.x, T = g.f0.y, R = g.f0.x + g.f0.w, B = g.f0.y + g.f0.h;
+  if (g.resize.includes('w')) L = Math.min(sx(L + dx), R - MIN);
+  if (g.resize.includes('e')) R = Math.max(sx(R + dx), L + MIN);
+  if (g.resize.includes('n')) T = Math.min(sy(T + dy), B - MIN);
+  if (g.resize.includes('s')) B = Math.max(sy(B + dy), T + MIN);
+  Object.assign(f, { x: L, y: T, w: R - L, h: B - T });
+  if (f.image && g.crop0) f.image.crop = refitCrop(project.images[f.image.ref], g.a0, frameAspect(page, f), g.crop0);
+  showGuides(guides); updateFrame(f); renderInfo(); changed();
 }
 
 // Frame mode. Moving or uniform scaling keeps the frame's aspect, so the crop is unchanged.
@@ -862,6 +936,7 @@ function frameScale(f, factor) {
 }
 function onUp(e) {
   if (!ptrs.delete(e.pointerId)) return;
+  showGuides([]);
   startGesture();
 }
 
@@ -1137,7 +1212,7 @@ async function boot() {
                     'build', 'dlgSettings', 'formSettings', 'btnApply', 'btnReset', 'outMonth', 'outCover',
                     'logPanel', 'logText', 'logCopy', 'logClear', 'logClose', 'modeFrame', 'modePhoto', 'btnPreset',
                     'saved', 'dlgExport', 'expStatus', 'expProg', 'btnRender', 'btnShare', 'btnDownload', 'expList',
-                    'btnExpClose', 'btnRenderOne', 'strip', 'pool', 'btnAddFrame', 'btnDelete']) els[id] = document.getElementById(id);
+                    'btnExpClose', 'btnRenderOne', 'strip', 'pool', 'btnAddFrame', 'btnDelete', 'handles', 'guides']) els[id] = document.getElementById(id);
   els.build.textContent = BUILD;
   renderLog();
 
