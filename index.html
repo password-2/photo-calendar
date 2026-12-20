@@ -18,8 +18,7 @@ body {
   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
 }
 #bar {
-  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-  padding: 6px max(6px, env(safe-area-inset-right)) 6px max(6px, env(safe-area-inset-left));
+  padding: 6px max(6px, env(safe-area-inset-right)) 4px max(6px, env(safe-area-inset-left));
   padding-top: max(6px, env(safe-area-inset-top));
   background: var(--bar);
 }
@@ -35,15 +34,19 @@ body {
 #build { font-size: 11px; color: #999; white-space: nowrap; }
 #logBadge:not(:empty) { background: var(--red); color: #fff; border-radius: 9px; padding: 0 6px; font-size: 12px; }
 .vh { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
-.seg { display: inline-flex; }
-.seg .btn { border-radius: 0; }
-.seg .btn:first-child { border-radius: 8px 0 0 8px; }
-.seg .btn:last-child { border-radius: 0 8px 8px 0; border-left: 0; }
+ /* Fixed grid: every button has its own cell, so nothing moves when labels or states change. 4 across on a phone. */
+#tools { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+@media (min-width: 760px) { #tools { grid-template-columns: repeat(12, minmax(0, 1fr)); } }
+#tools .btn { min-width: 0; padding: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#modeFrame { border-radius: 8px 0 0 8px; margin-right: -6px; }
+#modePhoto { border-radius: 0 8px 8px 0; }
+#statusbar { display: flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 11px; }
+.sbtn { min-height: 26px; padding: 0 9px; border: 1px solid #555; border-radius: 6px; background: #333; color: #ddd; font: inherit; font-size: 12px; cursor: pointer; }
+#saved { min-width: 7em; }
 #modeFrame.on { background: var(--blue); border-color: var(--blue); color: #fff; }
 #modePhoto.on { background: var(--orange); border-color: var(--orange); color: #000; }
 #btnGutter.on { background: #2a4d2a; border-color: #4a8a4a; }
-#btnGrid { min-width: 8.4em; font-variant-numeric: tabular-nums; }
-#btnGutter { min-width: 6.4em; }
+#btnGrid { font-variant-numeric: tabular-nums; }
 .frame .mat { position: absolute; inset: 0; z-index: 1; pointer-events: none; border: 0 solid #fff; }
 #saved { font-size: 11px; color: #8c8; white-space: nowrap; }
 #saved.unsaved { color: #cc8; }
@@ -123,7 +126,9 @@ dialog h2 { margin: 0 0 12px; font-size: 18px; }
 #expList { max-height: 40vh; overflow: auto; }
 .exprow { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 13px; }
 .exprow span { flex: 1; }
-#btnOriginals { background: #611; border-color: #a33; }
+#btnOriginals:not(:disabled) { background: #611; border-color: #a33; }
+.help { margin: 0 0 4px; padding-left: 18px; font-size: 14px; line-height: 1.45; }
+.help li { margin: 6px 0; }
 .lowb { position: absolute; left: 4px; top: 4px; z-index: 3; pointer-events: none; background: var(--red); color: #fff;
   font: bold 11px/16px -apple-system, sans-serif; padding: 0 4px; border-radius: 3px; }
 .pthumb .plow { position: absolute; right: 3px; bottom: 3px; background: var(--red); color: #fff; font: bold 10px/14px -apple-system, sans-serif;
@@ -148,7 +153,7 @@ dialog h2 { margin: 0 0 12px; font-size: 18px; }
 
 <script>
 /* ================= Error log (own script tag, so it still works if the main script fails to parse) ================= */
-const BUILD = '2026-12-20 16:35 step 7c';
+const BUILD = '2026-12-20 16:50 v1';
 // The log is kept in localStorage, so it survives a tab crash or reload.
 const LOG = [], LOG_KEY = 'pc_log', BUSY_KEY = 'pc_busy';
 function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -182,22 +187,29 @@ window.addEventListener('unhandledrejection', e => { const r = e.reason; log('Pr
 <body>
 <!-- ================= 2. HTML shell ================= -->
 <header id="bar">
-  <label class="btn" for="fileInput">Add photo</label>
+  <div id="tools">
+    <label class="btn" for="fileInput">Add photo</label>
+    <button class="btn" id="modeFrame">Frame</button>
+    <button class="btn on" id="modePhoto">Photo</button>
+    <button class="btn" id="btnAddFrame">+ Frame</button>
+    <button class="btn" id="btnDelete">Delete</button>
+    <button class="btn" id="btnReplace">Replace</button>
+    <button class="btn" id="btnUndo" disabled>Undo</button>
+    <button class="btn" id="btnRedo" disabled>Redo</button>
+    <button class="btn" id="btnGrid">Grid</button>
+    <button class="btn" id="btnGutter">Gutter</button>
+    <button class="btn" id="btnOriginals" disabled>Originals</button>
+    <button class="btn primary" id="btnExport">Export</button>
+  </div>
+  <div id="statusbar">
+    <span id="saved"></span><span class="grow"></span>
+    <button class="sbtn" id="btnSettings">Settings</button>
+    <button class="sbtn" id="btnLog">Log <span id="logBadge"></span></button>
+    <button class="sbtn" id="btnHelp">?</button>
+    <span id="build"></span>
+  </div>
   <input class="vh" type="file" id="fileInput" accept="image/*" multiple>
-  <span class="seg"><button class="btn" id="modeFrame">Frame</button><button class="btn on" id="modePhoto">Photo</button></span>
-  <button class="btn" id="btnGutter">Gutter</button>
-  <button class="btn" id="btnGrid">Grid</button>
-  <button class="btn" id="btnAddFrame">+ Frame</button>
-  <button class="btn" id="btnDelete">Delete</button>
-  <button class="btn" id="btnReplace">Replace</button>
   <input class="vh" type="file" id="replaceInput" accept="image/*">
-  <button class="btn" id="btnSettings">Settings</button>
-  <button class="btn primary" id="btnExport">Export</button>
-  <button class="btn" id="btnOriginals" hidden>Originals</button>
-  <span class="grow"></span>
-  <span id="saved"></span>
-  <button class="btn" id="btnLog">Log <span id="logBadge"></span></button>
-  <span id="build"></span>
 </header>
 <nav id="strip"></nav>
 <main id="work">
@@ -231,6 +243,17 @@ window.addEventListener('unhandledrejection', e => { const r = e.reason; log('Pr
   <div class="row"><button class="btn primary" id="btnShare" disabled>Share</button><button class="btn" id="btnDownload" disabled>Download</button></div>
   <div id="expList"></div>
   <div class="row"><span class="grow"></span><button class="btn" id="btnExpClose">Close</button></div>
+</dialog>
+
+<dialog id="dlgHelp">
+  <h2>Photo calendar</h2>
+  <ul class="help">
+    <li><b>Add photo</b> (pick several) fills the tray. Tap a photo to put it in the selected frame, or drag it up onto the page.</li>
+    <li><b>Photo</b> mode: drag to pan, pinch to zoom. <b>Frame</b> mode: move frames, drag the handles to resize. <b>Grid</b> gives snap lines, <b>+ Frame</b> fills the next empty cell, <b>Gutter</b> adds the gap between photos.</li>
+    <li>Red <b>LOW</b> = a low-res copy: AirDrop the original, then <b>Originals</b> &rarr; Replace.</li>
+    <li><b>Export</b> &rarr; Render all 13 &rarr; Save 13 to Photos, then upload to your print service. Work is saved on this device only: open it at least weekly, or add it to the Home Screen.</li>
+  </ul>
+  <div class="row"><span class="grow"></span><button class="btn primary" id="btnHelpClose">Got it</button></div>
 </dialog>
 
 <dialog id="dlgOriginals">
@@ -724,7 +747,7 @@ function poolUp(e) {
   else if (els.work.contains(document.elementFromPoint(e.clientX, e.clientY))) f = newFrameAt(page, d.id, e.clientX, e.clientY);
   else { toast('Drop the photo on the page'); return; }
   placeImage(page, f, d.id); state.sel = f.id;
-  renderPage(); changed();
+  renderPage(); changed(true);
 }
 // New frame centred on a screen point, shaped like the photo, ~45% of the page width.
 function newFrameAt(page, imgId, cx, cy) {
@@ -744,7 +767,7 @@ function addFrame() {
   const f = cell ? Object.assign({ id: uid('f'), image: null }, cell)
                  : { id: uid('f'), w: 0.4, h: 0.4, x: clamp(0.3 + 0.04 * n, 0, 0.6), y: clamp(0.3 + 0.04 * n, 0, 0.6), image: null };
   page.frames.push(f); state.sel = f.id;
-  renderPage(); changed();
+  renderPage(); changed(true);
   toast('New frame: tap a photo in the tray to fill it');
 }
 function deleteFrame() {
@@ -752,7 +775,7 @@ function deleteFrame() {
   const page = curPage();
   page.frames = page.frames.filter(x => x !== f);
   state.sel = page.frames.length ? page.frames[page.frames.length - 1].id : null;
-  renderPage(); changed();
+  renderPage(); changed(true);
 }
 // ---- Swap (step 5)
 // New crop for a different image in the same frame: same centre and relative zoom; exact when the aspects match.
@@ -788,7 +811,7 @@ async function replaceInFrame(t, file) {
     const rec = await ingestFile(file), oldImg = project.images[f.image.ref];
     const r = swapCrop(oldImg, rec, frameAspect(page, f), f.image.crop);
     f.image = { ref: rec.id, crop: r.crop };
-    renderPage(); changed();
+    renderPage(); changed(true);
     log('Replaced photo in a ' + page.id + ' frame' + (r.refit ? ' (refitted: different shape)' : ''));
     if (r.refit) toast('New photo is a different shape: refitted around the same centre and zoom', 4000);
   } finally { setBusy(false); }
@@ -807,7 +830,7 @@ async function replaceEverywhere(id, file) {
     for (const m of [previewURL, thumbURL]) { if (m.has(id)) URL.revokeObjectURL(m.get(id)); m.set(id, m.get(rec.id)); m.delete(rec.id); }
     project.images[id] = Object.assign({}, rec, { id });
     delete project.images[rec.id];
-    renderPage(); renderOriginals(); changed();
+    renderPage(); renderOriginals(); changed(true);
     await store.flush();                                   // the project points at the new blobs before the old go
     for (const k of oldKeys) await store.delBlob(k);
     log('Original swapped in for ' + old.name + ' (' + old.srcW + 'x' + old.srcH + ' -> ' + rec.srcW + 'x' + rec.srcH + '), ' + plural(n, 'frame') + (refit ? ', refitted' : ''));
@@ -818,7 +841,7 @@ async function replaceEverywhere(id, file) {
 function lowImages() { return Object.values(project.images).filter(isLow); }
 function renderOriginalsButton() {
   const n = lowImages().length;
-  els.btnOriginals.hidden = !n; els.btnOriginals.textContent = 'Originals ' + n;
+  els.btnOriginals.disabled = !n || state.busy; els.btnOriginals.textContent = n ? 'Originals ' + n : 'Originals';
 }
 function usedOn(id) {
   const out = [];
@@ -849,7 +872,7 @@ function placeFromPool(id) {
   let f = selFrame() || page.frames[0];
   if (!f) { f = { id: uid('f'), x: 0, y: 0, w: 1, h: 1, image: null }; page.frames.push(f); }
   placeImage(page, f, id); state.sel = f.id;
-  renderPage(); changed();
+  renderPage(); changed(true);
 }
 
 function updateFrameEl(d, f) {
@@ -890,7 +913,7 @@ function renderGrid() {
 }
 function cycleGrid() {
   project.settings.gridMode = ((project.settings.gridMode | 0) + 1) % 4;
-  renderGrid(); changed();
+  renderGrid(); changed(true);
 }
 function showGuides(list) {
   els.guides.replaceChildren(...list.map(([k, v]) => {
@@ -926,13 +949,63 @@ function toast(msg, ms) {
 }
 function setBusy(on, msg) {
   state.busy = on;
-  for (const id of ['btnSettings', 'btnExport', 'btnGutter', 'btnAddFrame', 'btnDelete', 'btnReplace', 'btnOriginals']) els[id].disabled = on;
+  for (const id of ['btnSettings', 'btnExport', 'btnGutter', 'btnGrid', 'btnAddFrame', 'btnDelete', 'btnReplace', 'btnOriginals']) els[id].disabled = on;
   els.pool.style.pointerEvents = els.strip.style.pointerEvents = on ? 'none' : '';
   els.fileInput.disabled = on;
-  if (on) toast(msg, 0); else els.toast.classList.remove('show');
+  if (on) toast(msg, 0); else { els.toast.classList.remove('show'); renderOriginalsButton(); }
+  renderHistButtons();
 }
 let stripTimer = 0;
-function changed() { store.scheduleSave(); clearTimeout(stripTimer); stripTimer = setTimeout(renderStrip, 300); }
+// discrete = a one-shot action (button, drop); otherwise a gesture, closed when the fingers lift or after a pause.
+function changed(discrete) {
+  histTouch();
+  store.scheduleSave(); clearTimeout(stripTimer); stripTimer = setTimeout(renderStrip, 300);
+  if (discrete) endBurst();
+}
+
+// ---- Undo / redo: snapshots of the layout (pages + settings). Photos themselves aren't snapshotted:
+// a photo removed from the pool stays removed, and its frames come back empty.
+const hist = { undo: [], redo: [], base: null, open: false, timer: 0 };
+function snap() { return JSON.stringify({ pages: project.pages, settings: project.settings }); }
+function histReset() { hist.undo = []; hist.redo = []; hist.open = false; clearTimeout(hist.timer); hist.base = snap(); renderHistButtons(); }
+function histTouch() {
+  if (!hist.open) {
+    if (hist.base) { hist.undo.push(hist.base); if (hist.undo.length > 60) hist.undo.shift(); }
+    hist.redo = []; hist.open = true;
+  }
+  clearTimeout(hist.timer); hist.timer = setTimeout(endBurst, 800);
+  renderHistButtons();
+}
+function endBurst() {
+  clearTimeout(hist.timer);
+  if (!hist.open) return;
+  hist.open = false; hist.base = snap(); renderHistButtons();
+}
+function applySnap(json) {
+  const t = JSON.parse(json), before = project.pages.map(p => JSON.stringify(p));
+  project.pages = t.pages; project.settings = t.settings;
+  for (const p of project.pages) for (const f of p.frames) if (f.image && !project.images[f.image.ref]) f.image = null;
+  const i = project.pages.findIndex((p, k) => JSON.stringify(p) !== before[k]);   // show the page that changed
+  if (i >= 0 && i !== state.page) { state.page = i; lsSet('pc_page', String(i)); }
+  const pg = curPage();
+  if (!pg.frames.some(f => f.id === state.sel)) state.sel = pg.frames[0] ? pg.frames[0].id : null;
+  renderPage(); store.scheduleSave();
+}
+function undo() {
+  if (state.busy) return;
+  endBurst(); if (!hist.undo.length) return;
+  hist.redo.push(snap()); const t = hist.undo.pop(); applySnap(t); hist.base = t; renderHistButtons();
+}
+function redo() {
+  if (state.busy) return;
+  endBurst(); if (!hist.redo.length) return;
+  hist.undo.push(snap()); const t = hist.redo.pop(); applySnap(t); hist.base = t; renderHistButtons();
+}
+function renderHistButtons() {
+  if (!els.btnUndo) return;
+  els.btnUndo.disabled = state.busy || (!hist.undo.length && !hist.open);
+  els.btnRedo.disabled = state.busy || !hist.redo.length;
+}
 function setSaved(s) {
   if (!els.saved) return;
   els.saved.textContent = { saved: 'saved', unsaved: 'saving...', error: 'SAVE FAILED', off: 'NO AUTOSAVE' }[s] || s;
@@ -969,7 +1042,7 @@ function firstEmptyCell(page) {
 }
 function toggleGutter() {
   project.settings.gutterOn = !project.settings.gutterOn;
-  renderGutterButton(); changed();
+  renderGutterButton(); changed(true);
   renderPage();
   toast(project.settings.gutterOn ? 'Gutter on' : 'Gutter off', 1200);
 }
@@ -989,7 +1062,7 @@ async function deleteImage(id) {
   for (const p of project.pages) for (const f of p.frames) if (f.image && f.image.ref === id) f.image = null;
   delete project.images[id];
   for (const m of [previewURL, thumbURL]) { if (m.has(id)) URL.revokeObjectURL(m.get(id)); m.delete(id); }
-  renderPage(); changed();
+  renderPage(); changed(true);
   await store.delBlob(im.blobKey); await store.delBlob(im.previewKey); await store.delBlob(im.thumbKey);
   log('Removed ' + im.name);
 }
@@ -1130,6 +1203,7 @@ function onUp(e) {
   if (!ptrs.delete(e.pointerId)) return;
   showGuides([]);
   startGesture();
+  if (!ptrs.size) endBurst();
 }
 
 function photoPan(f, dxF, dyF) {
@@ -1369,7 +1443,7 @@ function applySettings() {
     f.image.crop = refitCrop(project.images[f.image.ref], oldA.get(f), frameAspect(p, f), f.image.crop);
   }
   els.dlgSettings.close();
-  renderPage(); changed();
+  renderPage(); changed(true);
   log('Settings: months ' + project.settings.aspectW + ':' + project.settings.aspectH + ', cover ' +
       project.settings.coverAspectW + ':' + project.settings.coverAspectH);
 }
@@ -1381,7 +1455,7 @@ async function resetProject() {
   project = newProject();
   state.sel = curPage().frames[0].id;
   els.dlgSettings.close();
-  renderPage(); changed();
+  renderPage(); changed(); histReset();
   log('Project reset');
 }
 
@@ -1425,7 +1499,7 @@ async function boot() {
                     'logPanel', 'logText', 'logCopy', 'logClear', 'logClose', 'modeFrame', 'modePhoto',
                     'saved', 'dlgExport', 'expStatus', 'expProg', 'btnRender', 'btnShare', 'btnDownload', 'expList',
                     'btnExpClose', 'btnRenderOne', 'strip', 'pool', 'btnAddFrame', 'btnDelete', 'handles', 'guides', 'grid', 'btnGrid', 'btnReplace', 'replaceInput', 'btnOriginals', 'dlgOriginals',
-                    'origHint', 'origList', 'btnOrigClose', 'btnGutter']) els[id] = document.getElementById(id);
+                    'origHint', 'origList', 'btnOrigClose', 'btnGutter', 'btnUndo', 'btnRedo', 'btnHelp', 'dlgHelp', 'btnHelpClose']) els[id] = document.getElementById(id);
   els.build.textContent = BUILD;
   renderLog();
 
@@ -1441,6 +1515,15 @@ async function boot() {
   els.modePhoto.addEventListener('click', () => setMode('photo'));
   els.btnGutter.addEventListener('click', safe(toggleGutter));
   els.btnGrid.addEventListener('click', safe(cycleGrid));
+  els.btnUndo.addEventListener('click', safe(undo));
+  els.btnRedo.addEventListener('click', safe(redo));
+  document.addEventListener('keydown', e => {                     // Mac: Cmd+Z / Shift+Cmd+Z
+    if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'z' || /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
+    e.preventDefault(); if (e.shiftKey) redo(); else undo();
+  });
+  els.btnHelp.addEventListener('click', () => els.dlgHelp.showModal());
+  els.btnHelpClose.addEventListener('click', () => els.dlgHelp.close());
+  els.dlgHelp.addEventListener('close', () => lsSet('pc_help_seen', '1'));
   els.btnReplace.addEventListener('click', startReplaceFrame);
   els.replaceInput.addEventListener('change', safe(onReplacePicked));
   els.btnOriginals.addEventListener('click', () => { renderOriginals(); els.dlgOriginals.showModal(); });
@@ -1480,6 +1563,7 @@ async function boot() {
 
   await store.open();
   try { await resume(); } catch (e) { log('Resume failed: ' + (e && e.message), 'error'); }
+  histReset();
   state.sel = curPage().frames[0] ? curPage().frames[0].id : null;
   renderPage();
   try { await probeOrientation(); } catch (e) { log('Probe failed: ' + e.message, 'error'); }
@@ -1491,6 +1575,7 @@ async function boot() {
     } catch (e) { log('Storage persist failed: ' + e.message); }
   }
   log('Boot ' + BUILD + (window.isSecureContext ? '' : ' (not a secure context)'));
+  if (!lsGet('pc_help_seen')) els.dlgHelp.showModal();
 }
 
 // Test hook (harmless in production)
