@@ -116,7 +116,7 @@ dialog h2 { margin: 0 0 12px; font-size: 18px; }
 
 <script>
 /* ================= Error log (own script tag, so it still works if the main script fails to parse) ================= */
-const BUILD = '2026-12-20 13:35 step 3d';
+const BUILD = '2026-12-20 14:40 step 3e';
 // The log is kept in localStorage, so it survives a tab crash or reload.
 const LOG = [], LOG_KEY = 'pc_log', BUSY_KEY = 'pc_busy';
 function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -1025,14 +1025,25 @@ function addExportRow(file) {
   const row = document.createElement('div'); row.className = 'exprow';
   const s = document.createElement('span'); s.textContent = file.name + ' \u00b7 ' + mb(file.size) + ' MB';
   const b = document.createElement('button'); b.className = 'btn'; b.textContent = IS_IOS ? 'Save' : 'Share';
-  b.addEventListener('click', safe(() => shareFiles([file])));
+  b.addEventListener('click', safe(() => shareFiles([rendered.find(r => r.name === file.name) || file])));
   row.append(s, b); els.expList.append(row);
 }
 async function shareFiles(files) {
   if (!files.length) return;
   if (!navigator.canShare || !navigator.canShare({ files })) { toast('Sharing files is not supported here; use Download'); return; }
   try { await navigator.share({ files }); log('Shared ' + plural(files.length, 'file')); }   // files only: a title or text hides "Save Image" on iOS
-  catch (e) { if (e && e.name === 'AbortError') log('Share sheet closed'); else throw e; }
+  catch (e) { if (e && e.name === 'AbortError') { log('Share sheet closed'); return; } throw e; }
+  await restamp();
+}
+// After a save, give every rendered file new page-order dates, so saving again lands as its own block in Photos
+// instead of interleaving with the copies just saved. (Done after the share, not before: Safari needs the tap fresh.)
+async function restamp() {
+  const t0 = Math.floor(Date.now() / 1000) * 1000 + 1000;
+  for (let i = 0; i < rendered.length; i++) {
+    const f = rendered[i], idx = PAGE_IDS.indexOf(f.name.replace(/\.jpg$/, ''));
+    rendered[i] = new File([await addExif(f, new Date(t0 + idx * 1000))], f.name, { type: 'image/jpeg', lastModified: t0 + idx * 1000 });
+  }
+  els.expList.replaceChildren(); rendered.forEach(addExportRow);
 }
 async function downloadAll() {
   for (let i = 0; i < rendered.length; i++) { download(rendered[i], rendered[i].name); if (i < rendered.length - 1) await sleep(400); }
