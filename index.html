@@ -35,6 +35,15 @@ body {
 #build { font-size: 11px; color: #999; white-space: nowrap; }
 #logBadge:not(:empty) { background: var(--red); color: #fff; border-radius: 9px; padding: 0 6px; font-size: 12px; }
 .vh { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+.seg { display: inline-flex; }
+.seg .btn { border-radius: 0; }
+.seg .btn:first-child { border-radius: 8px 0 0 8px; }
+.seg .btn:last-child { border-radius: 0 8px 8px 0; border-left: 0; }
+#modeFrame.on { background: var(--blue); border-color: var(--blue); color: #fff; }
+#modePhoto.on { background: var(--orange); border-color: var(--orange); color: #000; }
+#saved { font-size: 11px; color: #8c8; white-space: nowrap; }
+#saved.unsaved { color: #cc8; }
+#saved.error, #saved.off { color: #f66; font-weight: bold; }
 
 #work { position: relative; flex: 1; overflow: hidden; background: #777; touch-action: none; }
 #page { position: absolute; background: #fff; }
@@ -71,7 +80,11 @@ dialog h2 { margin: 0 0 12px; font-size: 18px; }
 .field > span:first-child { min-width: 150px; }
 .field input[type=number] { width: 80px; font: inherit; padding: 4px; }
 .field output { color: #9cf; font-size: 12px; width: 100%; padding-left: 156px; }
-.row { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+.row { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+#expProg { width: 100%; margin-top: 10px; }
+#expList { max-height: 40vh; overflow: auto; }
+.exprow { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 13px; }
+.exprow span { flex: 1; }
 
 #logPanel {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; background: #111;
@@ -85,21 +98,33 @@ dialog h2 { margin: 0 0 12px; font-size: 18px; }
 
 <script>
 /* ================= Error log (own script tag, so it still works if the main script fails to parse) ================= */
-const BUILD = '2026-12-20 11:20 step 1';
-const LOG = []; let logErrors = 0;
+const BUILD = '2026-12-20 11:45 step 2';
+// The log is kept in localStorage, so it survives a tab crash or reload.
+const LOG = [], LOG_KEY = 'pc_log', BUSY_KEY = 'pc_busy';
+function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
+function lsSet(k, v) { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (_) {} }
+try { for (const l of JSON.parse(lsGet(LOG_KEY) || '[]')) LOG.push(String(l)); } catch (_) {}
 function log(msg, level) {
   const t = new Date().toTimeString().slice(0, 8);
   LOG.push(t + (level === 'error' ? ' ERR ' : ' ') + msg);
   while (LOG.length > 20) LOG.shift();
-  if (level === 'error') logErrors++;
+  lsSet(LOG_KEY, JSON.stringify(LOG));
   renderLog();
 }
+function errCount() { return LOG.filter(l => l.indexOf(' ERR ') >= 0).length; }
 function logText() { return 'Build ' + BUILD + '\n' + navigator.userAgent + '\n' + LOG.join('\n'); }
 function renderLog() {
   const ta = document.getElementById('logText'), b = document.getElementById('logBadge');
   if (ta) ta.value = logText();
-  if (b) b.textContent = logErrors ? String(logErrors) : '';
+  if (b) b.textContent = errCount() ? String(errCount()) : '';
 }
+// Marks a risky operation; if the tab dies mid-way, the next load reports it.
+function busyMark(what) { lsSet(BUSY_KEY, what); }
+(function () {
+  const b = lsGet(BUSY_KEY);
+  if (b) { lsSet(BUSY_KEY, null); log('Last session ended during: ' + b + ' (tab crash or reload)', 'error'); }
+  log('--- load ' + BUILD + ' ---');
+})();
 window.addEventListener('error', e => log((e.message || 'error') + ' @' + String(e.filename || '').split('/').pop() + ':' + e.lineno + ':' + e.colno, 'error'));
 window.addEventListener('unhandledrejection', e => { const r = e.reason; log('Promise: ' + (r && (r.stack || r.message) || r), 'error'); });
 </script>
@@ -109,9 +134,12 @@ window.addEventListener('unhandledrejection', e => { const r = e.reason; log('Pr
 <header id="bar">
   <label class="btn" for="fileInput">Add photo</label>
   <input class="vh" type="file" id="fileInput" accept="image/*" multiple>
+  <span class="seg"><button class="btn" id="modeFrame">Frame</button><button class="btn on" id="modePhoto">Photo</button></span>
+  <button class="btn" id="btnPreset">1-up</button>
   <button class="btn" id="btnSettings">Settings</button>
   <button class="btn primary" id="btnExport">Export</button>
   <span class="grow"></span>
+  <span id="saved"></span>
   <button class="btn" id="btnLog">Log <span id="logBadge"></span></button>
   <span id="build"></span>
 </header>
@@ -135,6 +163,15 @@ window.addEventListener('unhandledrejection', e => { const r = e.reason; log('Pr
   </form>
 </dialog>
 
+<dialog id="dlgExport">
+  <h2>Export</h2>
+  <div id="expStatus"></div>
+  <progress id="expProg" value="0" max="1"></progress>
+  <div class="row"><button class="btn primary" id="btnRender">Render</button><button class="btn primary" id="btnShare" disabled>Share</button><button class="btn" id="btnDownload" disabled>Download</button></div>
+  <div id="expList"></div>
+  <div class="row"><span class="grow"></span><button class="btn" id="btnExpClose">Close</button></div>
+</dialog>
+
 <div id="logPanel" hidden>
   <div class="row" style="margin:0"><b>Log (last 20)</b><span class="grow"></span>
     <button class="btn" id="logCopy">Copy</button><button class="btn" id="logClear">Clear</button><button class="btn" id="logClose">Close</button></div>
@@ -154,6 +191,8 @@ const PROBE_B64 = '/9j/4AAQSkZJRgABAQAAAQABAAD/4QAiRXhpZgAATU0AKgAAAAgAAQESAAMAA
 
 function uid(p) { return p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
 function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+function mb(n) { return (n / 1048576).toFixed(1); }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function newProject() {
   return {
@@ -166,20 +205,64 @@ function newProject() {
 }
 
 let project = newProject();
-const state = { page: 1, sel: null, mode: 'photo', busy: false };  // step 1: page 01_jan, Photo mode only
+const state = { page: 1, sel: null, mode: 'photo', busy: false };  // step 2: page 01_jan only
 const previewURL = new Map();        // imageId -> object URL of its preview
 let els = {};
 let BITMAP_OPTS = { imageOrientation: 'from-image' };
 let BITMAP_ORIENTS = true;           // set by probe: does createImageBitmap(blob) apply EXIF orientation?
 
-/* ================= 4. Storage ================= */
-// Step 1: in memory only. Step 2 replaces this with IndexedDB behind the same interface.
-const memBlobs = new Map();
+/* ================= 4. Storage (IndexedDB) ================= */
+// Stores: blobs (key -> {type, buf}, an ArrayBuffer copy, so nothing depends on the picker's temp file)
+// and project ('current' -> JSON string). Falls back to memory if IndexedDB won't open.
 const store = {
-  async putBlob(key, blob) { memBlobs.set(key, blob); },
-  async getBlob(key) { const b = memBlobs.get(key); if (!b) throw new Error('missing blob ' + key); return b; },
-  async delBlob(key) { memBlobs.delete(key); },
-  scheduleSave() {}
+  db: null, mem: new Map(), timer: 0, saving: null, dirty: false,
+  async open() {
+    try {
+      this.db = await new Promise((res, rej) => {
+        const r = indexedDB.open('photo-calendar', 1);
+        r.onupgradeneeded = () => { const d = r.result; for (const s of ['blobs', 'project']) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s); };
+        r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); r.onblocked = () => rej(new Error('blocked'));
+      });
+    } catch (e) { log('IndexedDB unavailable, autosave off: ' + (e && e.message), 'error'); setSaved('off'); }
+  },
+  write(name, fn) {
+    return new Promise((res, rej) => {
+      const t = this.db.transaction(name, 'readwrite'); fn(t.objectStore(name));
+      t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('transaction aborted'));
+    });
+  },
+  read(name, key) {
+    return new Promise((res, rej) => { const r = this.db.transaction(name).objectStore(name).get(key); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  },
+  async putBlob(key, blob) {
+    if (!this.db) { this.mem.set(key, blob); return; }
+    const rec = { type: blob.type || 'application/octet-stream', buf: await blob.arrayBuffer() };
+    await this.write('blobs', s => s.put(rec, key));
+  },
+  async getBlob(key) {
+    if (!this.db) { const b = this.mem.get(key); if (!b) throw new Error('missing blob ' + key); return b; }
+    const rec = await this.read('blobs', key);
+    if (!rec) throw new Error('missing blob ' + key);
+    return new Blob([rec.buf], { type: rec.type });
+  },
+  async delBlob(key) { if (!this.db) { this.mem.delete(key); return; } await this.write('blobs', s => s.delete(key)); },
+  async clearAll() {
+    this.mem.clear();
+    if (this.db) { await this.write('blobs', s => s.clear()); await this.write('project', s => s.clear()); }
+  },
+  async loadProject() { if (!this.db) return null; const j = await this.read('project', 'current'); return j ? JSON.parse(j) : null; },
+  scheduleSave() { this.dirty = true; if (this.db) setSaved('unsaved'); clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 300); },
+  async flush() {
+    clearTimeout(this.timer);
+    if (this.saving) await this.saving;
+    if (!this.dirty || !this.db) return;
+    this.dirty = false;
+    this.saving = this.write('project', s => s.put(JSON.stringify(project), 'current'))
+      .then(() => setSaved(this.dirty ? 'unsaved' : 'saved'))
+      .catch(e => { this.dirty = true; setSaved('error'); log('Autosave failed: ' + (e && e.message), 'error'); })
+      .finally(() => { this.saving = null; });
+    await this.saving;
+  }
 };
 
 /* ================= 5. Image ingest ================= */
@@ -196,6 +279,23 @@ async function probeOrientation() {
 }
 
 function decodeBitmap(blob) { return BITMAP_OPTS ? createImageBitmap(blob, BITMAP_OPTS) : createImageBitmap(blob); }
+
+// Full-resolution decode: createImageBitmap (freed at once by close()), or an <img> if Safari refuses
+// (e.g. a very large photo). An <img> is always upright.
+async function decodeSource(blob) {
+  try {
+    const bmp = await decodeBitmap(blob);
+    return { src: bmp, width: bmp.width, height: bmp.height, upright: false, close: () => bmp.close() };
+  } catch (e) {
+    log('createImageBitmap failed (' + (e && e.name) + ': ' + (e && e.message) + '); trying <img> decode', 'error');
+    const url = URL.createObjectURL(blob), img = new Image();
+    img.src = url;
+    try { await img.decode(); }
+    catch (e2) { URL.revokeObjectURL(url); throw new Error('could not decode this image (' + (e2 && e2.message) + ')'); }
+    return { src: img, width: img.naturalWidth, height: img.naturalHeight, upright: true,
+             close: () => { img.removeAttribute('src'); URL.revokeObjectURL(url); } };
+  }
+}
 
 // Orientation and raw (pre-rotation) size from the file itself. JPEG: EXIF + SOF. HEIC: irot + ispe of the primary item.
 async function readMeta(blob) {
@@ -298,7 +398,7 @@ function drawOriented(ctx, bmp, o, sx, sy, sw, sh, dx, dy, dw, dh) {
 
 // Orientation the app must still apply to this freshly decoded bitmap.
 function orientToFix(meta, bmp) {
-  if (meta.orient === 1) return 1;
+  if (meta.orient === 1 || bmp.upright) return 1;
   if (meta.orient >= 5 && meta.rawW && meta.rawW !== meta.rawH) {
     if (bmp.width === meta.rawH && bmp.height === meta.rawW) return 1;           // decoder rotated it
     if (bmp.width === meta.rawW && bmp.height === meta.rawH) return meta.orient; // decoder did not
@@ -313,7 +413,8 @@ function canvasBlob(cv, type, q) {
 async function ingestFile(file) {
   const t0 = performance.now();
   const meta = await readMeta(file);
-  const bmp = await decodeBitmap(file);
+  busyMark('loading ' + (file.name || 'photo') + ' (' + mb(file.size) + ' MB)');
+  const bmp = await decodeSource(file);
   let rec;
   try {
     const fix = orientToFix(meta, bmp);
@@ -322,7 +423,7 @@ async function ingestFile(file) {
     const pv = document.createElement('canvas');
     pv.width = Math.max(1, Math.round(srcW * s)); pv.height = Math.max(1, Math.round(srcH * s));
     const pc = pv.getContext('2d'); pc.imageSmoothingQuality = 'high';
-    drawOriented(pc, bmp, fix, 0, 0, srcW, srcH, 0, 0, pv.width, pv.height);
+    drawOriented(pc, bmp.src, fix, 0, 0, srcW, srcH, 0, 0, pv.width, pv.height);
     const preview = await canvasBlob(pv, 'image/jpeg', 0.85);
     const ts = Math.min(1, THUMB_EDGE / Math.max(srcW, srcH)), th = document.createElement('canvas');
     th.width = Math.max(1, Math.round(srcW * ts)); th.height = Math.max(1, Math.round(srcH * ts));
@@ -341,11 +442,12 @@ async function ingestFile(file) {
     await store.putBlob(rec.thumbKey, thumb);
     previewURL.set(id, URL.createObjectURL(preview));
     project.images[id] = rec;
-    log('Loaded ' + rec.name + ' (' + meta.fmt + '): decoded ' + bmp.width + 'x' + bmp.height +
+    log('Loaded ' + rec.name + ' (' + meta.fmt + ', ' + (file.type || '?') + ', ' + mb(file.size) + ' MB): decoded ' +
+        bmp.width + 'x' + bmp.height + (bmp.upright ? ' via <img>' : '') +
         ', source ' + srcW + 'x' + srcH + ', file ' + (rec.fileW ? rec.fileW + 'x' + rec.fileH : '?') +
-        ', EXIF orient ' + meta.orient + (meta.orient === 1 ? '' : fix === 1 ? ' (browser rotated)' : ' (app rotates)') +
+        ', orient ' + meta.orient + (meta.orient === 1 ? '' : fix === 1 ? ' (browser rotated)' : ' (app rotates)') +
         ', ' + Math.round(performance.now() - t0) + ' ms');
-  } finally { bmp.close(); }
+  } finally { bmp.close(); busyMark(null); }
   return rec;
 }
 
@@ -445,11 +547,34 @@ function toast(msg, ms) {
 }
 function setBusy(on, msg) {
   state.busy = on;
-  for (const id of ['btnSettings', 'btnExport']) els[id].disabled = on;
+  for (const id of ['btnSettings', 'btnExport', 'btnPreset']) els[id].disabled = on;
   els.fileInput.disabled = on;
   if (on) toast(msg, 0); else els.toast.classList.remove('show');
 }
 function changed() { store.scheduleSave(); }
+function setSaved(s) {
+  if (!els.saved) return;
+  els.saved.textContent = { saved: 'saved', unsaved: 'saving...', error: 'SAVE FAILED', off: 'NO AUTOSAVE' }[s] || s;
+  els.saved.className = s;
+}
+function setMode(m) {
+  state.mode = m;
+  els.modeFrame.classList.toggle('on', m === 'frame');
+  els.modePhoto.classList.toggle('on', m === 'photo');
+  for (const d of els.frames.children) d.classList.toggle('photo', m === 'photo');
+}
+// Preset 1-up: one full-bleed frame; keeps the first photo on the page (same centre and zoom).
+async function preset1up() {
+  const page = curPage(), keep = page.frames.find(f => f.image) || null;
+  const f = { id: uid('f'), x: 0, y: 0, w: 1, h: 1, image: null };
+  if (keep) {
+    const img = project.images[keep.image.ref];
+    f.image = { ref: keep.image.ref, crop: refitCrop(img, frameAspect(page, keep), frameAspect(page, f), keep.image.crop) };
+  }
+  page.frames = [f]; state.sel = f.id;
+  await dropUnusedImages();
+  renderPage(); changed();
+}
 
 function placeImage(page, f, imgId) {
   f.image = { ref: imgId, crop: makeCrop(project.images[imgId], frameAspect(page, f), 0.5, 0.5, 1) };
@@ -489,11 +614,11 @@ let gest = null;
 function frameRect(f) { return frameEl(f.id).getBoundingClientRect(); }
 function startGesture() {
   const f = selFrame(); if (!f) { gest = null; return; }
-  const rect = frameRect(f), pts = [...ptrs.values()];
+  const rect = frameRect(f), page = els.page.getBoundingClientRect(), pts = [...ptrs.values()];
   if (pts.length >= 2) {
     const [a, b] = pts;
-    gest = { id: f.id, rect, pinch: true, dist: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
-  } else if (pts.length === 1) gest = { id: f.id, rect, pinch: false, x: pts[0].x, y: pts[0].y };
+    gest = { id: f.id, rect, page, pinch: true, dist: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+  } else if (pts.length === 1) gest = { id: f.id, rect, page, pinch: false, x: pts[0].x, y: pts[0].y };
   else gest = null;
 }
 function onDown(e) {
@@ -512,13 +637,30 @@ function onMove(e) {
   const pts = [...ptrs.values()];
   if (gest.pinch && pts.length >= 2) {
     const [a, b] = pts, dist = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-    if (state.mode === 'photo' && gest.dist > 0) photoPinch(f, gest.rect, dist / gest.dist, mx, my, mx - gest.mx, my - gest.my);
+    if (gest.dist > 0) {
+      if (state.mode === 'photo') photoPinch(f, gest.rect, dist / gest.dist, mx, my, mx - gest.mx, my - gest.my);
+      else { frameMove(f, (mx - gest.mx) / gest.page.width, (my - gest.my) / gest.page.height); frameScale(f, dist / gest.dist); }
+    }
     gest.dist = dist; gest.mx = mx; gest.my = my;
   } else if (!gest.pinch) {
     const dx = e.clientX - gest.x, dy = e.clientY - gest.y;
     gest.x = e.clientX; gest.y = e.clientY;
     if (state.mode === 'photo') photoPan(f, dx / gest.rect.width, dy / gest.rect.height);
+    else frameMove(f, dx / gest.page.width, dy / gest.page.height);
   }
+}
+
+// Frame mode. Moving or uniform scaling keeps the frame's aspect, so the crop is unchanged.
+function frameMove(f, dxF, dyF) {
+  f.x = clamp(f.x + dxF, 0.05 - f.w, 0.95);
+  f.y = clamp(f.y + dyF, 0.05 - f.h, 0.95);
+  updateFrame(f); changed();
+}
+function frameScale(f, factor) {
+  const cx = f.x + f.w / 2, cy = f.y + f.h / 2;
+  const k = clamp(factor, Math.max(0.05 / f.w, 0.05 / f.h), Math.min(3 / f.w, 3 / f.h));
+  f.w *= k; f.h *= k; f.x = cx - f.w / 2; f.y = cy - f.h / 2;
+  updateFrame(f); changed();
 }
 function onUp(e) {
   if (!ptrs.delete(e.pointerId)) return;
@@ -547,7 +689,7 @@ function onWheel(e) {
   if (state.busy) return;
   const fe = e.target.closest('.frame');
   if (fe && fe.dataset.id !== state.sel) selectFrame(fe.dataset.id);
-  const f = selFrame(); if (!f || !f.image || state.mode !== 'photo') return;
+  const f = selFrame(); if (!f || !f.image || state.mode !== 'photo') return;   // wheel zooms the photo only
   const r = frameRect(f), dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
   zoomFrame(f, Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.002)), (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
 }
@@ -558,7 +700,9 @@ function onGestureChange(e) {
   e.preventDefault();
   const factor = e.scale / gScale; gScale = e.scale;
   if (ptrs.size >= 2 || state.busy) return;   // touch pinch is handled by pointer events
-  const f = selFrame(); if (!f || !f.image || state.mode !== 'photo') return;
+  const f = selFrame(); if (!f) return;
+  if (state.mode === 'frame') { frameScale(f, factor); return; }
+  if (!f.image) return;
   const r = frameRect(f);
   const u = typeof e.clientX === 'number' ? (e.clientX - r.left) / r.width : 0.5;
   const v = typeof e.clientY === 'number' ? (e.clientY - r.top) / r.height : 0.5;
@@ -575,16 +719,16 @@ async function renderPageBlob(page, index, t0) {
   for (const f of page.frames) {
     if (!f.image) continue;
     const im = project.images[f.image.ref];
-    const bmp = await decodeBitmap(await store.getBlob(im.blobKey));
+    const bmp = await decodeSource(await store.getBlob(im.blobKey));
     try {
-      // Guard: if this decode came out upright already, don't rotate again.
-      const o = (im.orient >= 5 && bmp.width === im.srcW && bmp.height === im.srcH && im.srcW !== im.srcH) ? 1 : im.orient;
+      // Guard: if this decode came out upright already (an <img>, or the browser rotated it), don't rotate again.
+      const o = bmp.upright || (im.orient >= 5 && bmp.width === im.srcW && bmp.height === im.srcH && im.srcW !== im.srcH) ? 1 : im.orient;
       const W = o >= 5 ? bmp.height : bmp.width, H = o >= 5 ? bmp.width : bmp.height;
       if (W !== im.srcW || H !== im.srcH) log(page.id + ': full decode ' + W + 'x' + H + ' differs from source ' + im.srcW + 'x' + im.srcH, 'error');
       const c = f.image.crop;
       const L = Math.round(f.x * pxW), T = Math.round(f.y * pxH), R = Math.round((f.x + f.w) * pxW), B = Math.round((f.y + f.h) * pxH);
       const sx = c.x * W, sy = c.y * H, sw = Math.min(c.w * W, W - sx), sh = Math.min(c.h * H, H - sy);
-      drawOriented(ctx, bmp, o, sx, sy, sw, sh, L, T, R - L, B - T);
+      drawOriented(ctx, bmp.src, o, sx, sy, sw, sh, L, T, R - L, B - T);
     } finally { bmp.close(); }
   }
   const jpeg = await canvasBlob(cv, 'image/jpeg', 0.95);
@@ -640,15 +784,58 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
-async function exportCurrent() {
-  const page = curPage(), idx = project.pages.indexOf(page);
-  const t0 = Math.floor(Date.now() / 1000) * 1000;
-  setBusy(true, 'Rendering ' + page.id + '...');
+// Render builds every file first; Share is a separate tap because Safari needs a fresh gesture.
+let rendered = [];                       // [File]
+function exportPages() { return [curPage()]; }   // step 3: all 13 pages
+function plural(n, w) { return n + ' ' + w + (n === 1 ? '' : 's'); }
+function openExport() {
+  const pages = exportPages();
+  rendered = [];
+  els.expStatus.textContent = plural(pages.length, 'page') + ': ' + pages.map(p => p.id).join(', ');
+  els.expProg.max = pages.length; els.expProg.value = 0;
+  els.btnRender.disabled = false; els.btnShare.disabled = true; els.btnDownload.disabled = true;
+  els.btnShare.textContent = 'Share ' + plural(pages.length, 'file');
+  els.expList.replaceChildren();
+  els.dlgExport.showModal();
+}
+async function renderAll() {
+  const pages = exportPages(), t0 = Math.floor(Date.now() / 1000) * 1000;   // page-order dates start here
+  rendered = []; els.expList.replaceChildren();
+  els.btnRender.disabled = els.btnShare.disabled = els.btnDownload.disabled = true;
+  state.busy = true;
   try {
-    const ts = performance.now(), blob = await renderPageBlob(page, idx, t0), { pxW, pxH } = pageSize(page);
-    log('Exported ' + page.id + '.jpg ' + pxW + 'x' + pxH + ', ' + (blob.size / 1048576).toFixed(1) + ' MB, ' + Math.round(performance.now() - ts) + ' ms');
-    download(blob, page.id + '.jpg');
-  } finally { setBusy(false); }
+    for (let i = 0; i < pages.length; i++) {
+      const page = pages[i], idx = project.pages.indexOf(page);
+      els.expStatus.textContent = 'Rendering ' + page.id + ' (' + (i + 1) + '/' + pages.length + ')...';
+      busyMark('rendering ' + page.id);
+      const ts = performance.now(), blob = await renderPageBlob(page, idx, t0), { pxW, pxH } = pageSize(page);
+      const file = new File([blob], page.id + '.jpg', { type: 'image/jpeg', lastModified: t0 + idx * 1000 });
+      rendered.push(file);
+      log('Rendered ' + file.name + ' ' + pxW + 'x' + pxH + ', ' + mb(blob.size) + ' MB, ' + Math.round(performance.now() - ts) + ' ms');
+      addExportRow(file);
+      els.expProg.value = i + 1;
+      await sleep(50);                   // let Safari release memory between pages
+    }
+    els.expStatus.textContent = 'Ready. Tap Share, then Save ' + (rendered.length === 1 ? 'Image' : rendered.length + ' Images') + '.';
+    els.btnShare.disabled = els.btnDownload.disabled = false;
+  } finally { busyMark(null); state.busy = false; els.btnRender.disabled = false; }
+}
+function addExportRow(file) {
+  const row = document.createElement('div'); row.className = 'exprow';
+  const s = document.createElement('span'); s.textContent = file.name + ' \u00b7 ' + mb(file.size) + ' MB';
+  const b = document.createElement('button'); b.className = 'btn'; b.textContent = 'Share';
+  b.addEventListener('click', safe(() => shareFiles([file])));
+  row.append(s, b); els.expList.append(row);
+}
+async function shareFiles(files) {
+  if (!files.length) return;
+  if (!navigator.canShare || !navigator.canShare({ files })) { toast('Sharing files is not supported here; use Download'); return; }
+  try { await navigator.share({ files }); log('Shared ' + plural(files.length, 'file')); }   // files only: a title or text hides "Save Image" on iOS
+  catch (e) { if (e && e.name === 'AbortError') log('Share sheet closed'); else throw e; }
+}
+async function downloadAll() {
+  for (let i = 0; i < rendered.length; i++) { download(rendered[i], rendered[i].name); if (i < rendered.length - 1) await sleep(400); }
+  log('Downloaded ' + plural(rendered.length, 'file'));
 }
 
 /* ================= 10. Boot ================= */
@@ -696,7 +883,7 @@ function applySettings() {
 }
 async function resetProject() {
   if (!confirm('Reset the project? This removes every photo and layout.')) return;
-  for (const k of [...memBlobs.keys()]) await store.delBlob(k);
+  await store.clearAll();
   for (const u of previewURL.values()) URL.revokeObjectURL(u);
   previewURL.clear();
   project = newProject();
@@ -716,10 +903,26 @@ async function copyLog() {
   }
 }
 
+// Load the saved project and its previews; drop anything whose blobs are missing.
+async function resume() {
+  const saved = await store.loadProject();
+  if (!saved || saved.version !== 1 || !Array.isArray(saved.pages) || saved.pages.length !== PAGE_IDS.length) return;
+  project = saved;
+  for (const id of Object.keys(project.images)) {
+    try { previewURL.set(id, URL.createObjectURL(await store.getBlob(project.images[id].previewKey))); }
+    catch (e) { log('Photo ' + project.images[id].name + ' missing from storage; removed', 'error'); delete project.images[id]; }
+  }
+  for (const p of project.pages) for (const f of p.frames) if (f.image && !project.images[f.image.ref]) f.image = null;
+  log('Resumed: ' + plural(Object.keys(project.images).length, 'photo'));
+  setSaved('saved');
+}
+
 async function boot() {
   for (const id of ['work', 'page', 'frames', 'info', 'toast', 'fileInput', 'btnSettings', 'btnExport', 'btnLog',
                     'build', 'dlgSettings', 'formSettings', 'btnApply', 'btnReset', 'outMonth', 'outCover',
-                    'logPanel', 'logText', 'logCopy', 'logClear', 'logClose']) els[id] = document.getElementById(id);
+                    'logPanel', 'logText', 'logCopy', 'logClear', 'logClose', 'modeFrame', 'modePhoto', 'btnPreset',
+                    'saved', 'dlgExport', 'expStatus', 'expProg', 'btnRender', 'btnShare', 'btnDownload', 'expList',
+                    'btnExpClose']) els[id] = document.getElementById(id);
   els.build.textContent = BUILD;
   renderLog();
 
@@ -731,14 +934,21 @@ async function boot() {
     const fl = e.dataTransfer ? [...e.dataTransfer.files] : [];
     if (fl.length) await addFiles(fl); else toast('Nothing droppable (try dragging the photo to Finder first)');
   }));
-  els.btnExport.addEventListener('click', safe(exportCurrent));
+  els.modeFrame.addEventListener('click', () => setMode('frame'));
+  els.modePhoto.addEventListener('click', () => setMode('photo'));
+  els.btnPreset.addEventListener('click', safe(preset1up));
+  els.btnExport.addEventListener('click', safe(openExport));
+  els.btnRender.addEventListener('click', safe(renderAll));
+  els.btnShare.addEventListener('click', safe(() => shareFiles(rendered)));
+  els.btnDownload.addEventListener('click', safe(downloadAll));
+  els.btnExpClose.addEventListener('click', () => els.dlgExport.close());
   els.btnSettings.addEventListener('click', safe(openSettings));
   els.btnApply.addEventListener('click', safe(applySettings));
   els.btnReset.addEventListener('click', safe(resetProject));
   els.formSettings.addEventListener('input', updateSettingsOut);
   els.btnLog.addEventListener('click', () => { els.logPanel.hidden = !els.logPanel.hidden; renderLog(); });
   els.logClose.addEventListener('click', () => { els.logPanel.hidden = true; });
-  els.logClear.addEventListener('click', () => { LOG.length = 0; logErrors = 0; renderLog(); });
+  els.logClear.addEventListener('click', () => { LOG.length = 0; lsSet(LOG_KEY, null); renderLog(); });
   els.logCopy.addEventListener('click', safe(copyLog));
 
   const w = els.work;
@@ -752,15 +962,26 @@ async function boot() {
   document.addEventListener('gesturechange', safe(onGestureChange), { passive: false });
   document.addEventListener('gestureend', e => e.preventDefault(), { passive: false });
   window.addEventListener('resize', () => renderPage());
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') store.flush(); });
+  window.addEventListener('pagehide', () => { store.flush(); });
 
-  state.sel = curPage().frames[0].id;
+  await store.open();
+  try { await resume(); } catch (e) { log('Resume failed: ' + (e && e.message), 'error'); }
+  state.sel = curPage().frames[0] ? curPage().frames[0].id : null;
   renderPage();
   try { await probeOrientation(); } catch (e) { log('Probe failed: ' + e.message, 'error'); }
+  if (navigator.storage && navigator.storage.persist) {
+    try {
+      const ok = await navigator.storage.persist();
+      const est = navigator.storage.estimate ? await navigator.storage.estimate() : null;
+      log('Storage persist: ' + (ok ? 'yes' : 'no') + (est ? ', using ' + mb(est.usage) + ' of ' + mb(est.quota) + ' MB' : ''));
+    } catch (e) { log('Storage persist failed: ' + e.message); }
+  }
   log('Boot ' + BUILD + (window.isSecureContext ? '' : ' (not a secure context)'));
 }
 
 // Test hook (harmless in production)
-window.__pc = { get project() { return project; }, state, drawOriented, maxCrop, frameAspect, pageSize, exifSegment, addExif };
+window.__pc = { get project() { return project; }, state, store, drawOriented, maxCrop, frameAspect, pageSize, exifSegment, addExif };
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', safe(boot)); else safe(boot)();
 </script>
