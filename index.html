@@ -10,7 +10,7 @@
 :root { --blue: #1a73e8; --orange: #f80; --red: #d00; --bar: #222; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html, body { margin: 0; height: 100%; touch-action: manipulation; }   /* no double-tap zoom */
+html, body { margin: 0; height: 100%; touch-action: manipulation; overscroll-behavior: none; }   /* no double-tap zoom, no swipe-back */
 body {
   display: flex; flex-direction: column; height: 100vh; height: 100dvh;
   font: 14px/1.3 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
@@ -41,6 +41,7 @@ body {
 .seg .btn:last-child { border-radius: 0 8px 8px 0; border-left: 0; }
 #modeFrame.on { background: var(--blue); border-color: var(--blue); color: #fff; }
 #modePhoto.on { background: var(--orange); border-color: var(--orange); color: #000; }
+#btnGutter.on { background: #2a4d2a; border-color: #4a8a4a; }
 #saved { font-size: 11px; color: #8c8; white-space: nowrap; }
 #saved.unsaved { color: #cc8; }
 #saved.error, #saved.off { color: #f66; font-weight: bold; }
@@ -98,14 +99,14 @@ dialog h2 { margin: 0 0 12px; font-size: 18px; }
 .field output { color: #9cf; font-size: 12px; width: 100%; padding-left: 156px; }
 .row { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
 #expProg { width: 100%; margin-top: 10px; }
-#strip, #pool { flex: none; display: flex; gap: 6px; overflow-x: auto; padding: 6px 8px; background: #2b2b2b; }
+#strip, #pool { flex: none; display: flex; gap: 6px; overflow-x: auto; overscroll-behavior: contain; padding: 6px 8px; background: #2b2b2b; }
 .ptile { flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 10px; color: #aaa; cursor: pointer; }
 .ptile .mini { position: relative; height: 38px; overflow: hidden; outline: 1px solid #555; }
 .ptile.on { color: #fff; }
 .ptile.on .mini { outline: 2px solid var(--orange); }
 .mini .mf { position: absolute; overflow: hidden; background: #bbb; }
 .mini .mf img { position: absolute; max-width: none; pointer-events: none; }
-.pthumb { flex: none; position: relative; width: 56px; height: 56px; border-radius: 6px; overflow: hidden; background: #444; cursor: pointer; touch-action: pan-x; }
+.pthumb { flex: none; position: relative; width: 56px; height: 56px; border-radius: 6px; overflow: hidden; background: #444; cursor: pointer; touch-action: none; }
 .ghost { position: fixed; width: 64px; height: 64px; margin: -32px 0 0 -32px; object-fit: cover; border-radius: 8px; opacity: .85;
   pointer-events: none; z-index: 60; box-shadow: 0 4px 14px rgba(0,0,0,.6); }
 .frame.droptarget::before { content: ""; position: absolute; inset: 0; border: 4px dashed #fff; z-index: 3; pointer-events: none; }
@@ -126,9 +127,6 @@ dialog h2 { margin: 0 0 12px; font-size: 18px; }
   padding: 0 3px; border-radius: 3px; }
 .ptile .slow { color: #f66; font-weight: bold; margin-left: 3px; }
 .ptile.haslow .mini { outline-color: var(--red); }
-.presets { display: flex; gap: 10px; flex-wrap: wrap; }
-.presets .btn { flex-direction: column; padding: 8px 10px; gap: 4px; }
-.presets svg { width: 64px; height: 45px; }
 .origrow { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: 13px; }
 .origrow img { width: 52px; height: 52px; object-fit: cover; border-radius: 6px; flex: none; }
 .origrow div { flex: 1; }
@@ -147,7 +145,7 @@ dialog h2 { margin: 0 0 12px; font-size: 18px; }
 
 <script>
 /* ================= Error log (own script tag, so it still works if the main script fails to parse) ================= */
-const BUILD = '2026-12-20 15:55 steps 6-7';
+const BUILD = '2026-12-20 16:30 step 7b';
 // The log is kept in localStorage, so it survives a tab crash or reload.
 const LOG = [], LOG_KEY = 'pc_log', BUSY_KEY = 'pc_busy';
 function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -184,7 +182,7 @@ window.addEventListener('unhandledrejection', e => { const r = e.reason; log('Pr
   <label class="btn" for="fileInput">Add photo</label>
   <input class="vh" type="file" id="fileInput" accept="image/*" multiple>
   <span class="seg"><button class="btn" id="modeFrame">Frame</button><button class="btn on" id="modePhoto">Photo</button></span>
-  <button class="btn" id="btnPreset">Layout</button>
+  <button class="btn" id="btnGutter">Gutter</button>
   <button class="btn" id="btnGrid">Grid</button>
   <button class="btn" id="btnAddFrame">+ Frame</button>
   <button class="btn" id="btnDelete">Delete</button>
@@ -214,7 +212,7 @@ window.addEventListener('unhandledrejection', e => { const r = e.reason; log('Pr
     <div class="field"><span>Cover aspect W : H</span><input name="coverAspectW" type="number" step="any" min="1"> : <input name="coverAspectH" type="number" step="any" min="1"><output id="outCover"></output></div>
     <div class="field"><span>LOW below (source px)</span><input name="minLongEdge" type="number" step="1" min="0"></div>
     <div class="field"><span>Background</span><input name="bg" type="color"></div>
-    <div class="field"><span>Preset gutter (x page W)</span><input name="gutter" type="number" step="0.005" min="0" max="0.2"></div>
+    <div class="field"><span>Gutter width (x page W)</span><input name="gutter" type="number" step="0.005" min="0" max="0.2"></div>
     <div class="field"><span>Snap distance (screen px)</span><input name="snapPx" type="number" step="1" min="0"></div>
     <div class="field"><span>Custom grid (cols x rows)</span><input name="gridCustomCols" type="number" step="1" min="1" max="12"> x <input name="gridCustomRows" type="number" step="1" min="1" max="12"><output>The 4th Grid button option, after 1x1, 2x1, 3x2. Editor only; frames snap to it.</output></div>
     <div class="row"><button class="btn" value="cancel">Cancel</button><button class="btn primary" type="button" id="btnApply">Apply</button></div>
@@ -230,17 +228,6 @@ window.addEventListener('unhandledrejection', e => { const r = e.reason; log('Pr
   <div class="row"><button class="btn primary" id="btnShare" disabled>Share</button><button class="btn" id="btnDownload" disabled>Download</button></div>
   <div id="expList"></div>
   <div class="row"><span class="grow"></span><button class="btn" id="btnExpClose">Close</button></div>
-</dialog>
-
-<dialog id="dlgPresets">
-  <h2>Layout for this page</h2>
-  <p class="dhint">Replaces this page's frames; its photos move into the new frames in order. Gutter is in Settings.</p>
-  <div class="presets">
-    <button class="btn" data-preset="1up"><svg viewBox="0 0 64 45"><rect x="0" y="0" width="64" height="45" fill="#9cf"/></svg>1-up</button>
-    <button class="btn" data-preset="2up"><svg viewBox="0 0 64 45"><rect x="0" y="0" width="31" height="45" fill="#9cf"/><rect x="33" y="0" width="31" height="45" fill="#9cf"/></svg>2-up</button>
-    <button class="btn" data-preset="1big2"><svg viewBox="0 0 64 45"><rect x="0" y="0" width="41" height="45" fill="#9cf"/><rect x="43" y="0" width="21" height="21.5" fill="#9cf"/><rect x="43" y="23.5" width="21" height="21.5" fill="#9cf"/></svg>1 big + 2 small</button>
-  </div>
-  <div class="row"><span class="grow"></span><button class="btn" id="btnPresetClose">Close</button></div>
 </dialog>
 
 <dialog id="dlgOriginals">
@@ -278,7 +265,7 @@ function newProject() {
   return {
     version: 1,
     settings: { aspectW: 297, aspectH: 210, coverAspectW: 210, coverAspectH: 244,
-                minLongEdge: 3000, bg: '#ffffff', gutter: 0.02, snapPx: 8, gridMode: 0, gridCustomCols: 3, gridCustomRows: 3 },
+                minLongEdge: 3000, bg: '#ffffff', gutter: 0.02, gutterOn: true, snapPx: 8, gridMode: 0, gridCustomCols: 3, gridCustomRows: 3 },
     images: {},
     pages: PAGE_IDS.map(id => ({ id, frames: [{ id: uid('f'), x: 0, y: 0, w: 1, h: 1, image: null }] }))
   };
@@ -369,16 +356,18 @@ const store = {
     const j = await this.tx('project', 'readonly', s => s.get('current'));
     return j ? JSON.parse(j) : null;
   },
-  scheduleSave() {
+  scheduleSave() {                    // 300 ms after the last change, but never more than ~1 s after the first
     this.dirty = true;
     if (this.dead) return;
-    setSaved('unsaved'); clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 300);
+    const now = Date.now(); if (!this.since) this.since = now;
+    setSaved('unsaved'); clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.flush(), now - this.since > 1000 ? 0 : 300);
   },
   async flush() {
     clearTimeout(this.timer);
     if (this.saving) await this.saving;
     if (!this.dirty || this.dead) return;
-    this.dirty = false;
+    this.dirty = false; this.since = 0;
     this.saving = this.tx('project', 'readwrite', s => s.put(JSON.stringify(project), 'current'))
       .then(() => setSaved(this.dirty ? 'unsaved' : 'saved'))
       .catch(e => { if (this.dead) { setSaved('off'); return; } this.dirty = true; setSaved('error'); log('Autosave failed: ' + (e && (e.name + ': ' + e.message)), 'error'); })
@@ -626,7 +615,7 @@ function renderPage() {
     updateFrameEl(d, f);
     return d;
   }));
-  renderInfo(); renderStrip(); renderPool(); renderHandles(); renderGrid();
+  renderInfo(); renderStrip(); renderPool(); renderHandles(); renderGrid(); renderGutterButton();
 }
 
 function pageLabel(p) { return p.id === '00_cover' ? 'Cover' : p.id.slice(3, 4).toUpperCase() + p.id.slice(4); }
@@ -691,7 +680,7 @@ function renderPool() {
 let poolDrag = null;
 function poolDown(e, id) {
   if (state.busy || e.target.closest('.del') || (e.pointerType === 'mouse' && e.button !== 0)) return;
-  poolDrag = { id, pid: e.pointerId, x0: e.clientX, y0: e.clientY, el: e.currentTarget, ghost: null };
+  poolDrag = { id, pid: e.pointerId, x0: e.clientX, y0: e.clientY, lastX: e.clientX, el: e.currentTarget, ghost: null, mode: null };
   try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) {}
 }
 function frameAt(x, y) {
@@ -700,8 +689,15 @@ function frameAt(x, y) {
 }
 function poolMove(e) {
   const d = poolDrag; if (!d || e.pointerId !== d.pid) return;
+  if (!d.mode) {
+    const dx = Math.abs(e.clientX - d.x0), up = d.y0 - e.clientY, dy = Math.abs(e.clientY - d.y0);
+    if (dx + dy < 8) return;
+    const canScroll = els.pool.scrollWidth > els.pool.clientWidth + 1;
+    // The page is above the tray: anything clearly upward is a drag; mostly-sideways scrolls the tray.
+    d.mode = !canScroll || up > 0.4 * dx || dy >= dx ? 'drag' : 'scroll';
+  }
+  if (d.mode === 'scroll') { els.pool.scrollLeft -= e.clientX - d.lastX; d.lastX = e.clientX; return; }
   if (!d.ghost) {
-    if (Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 10) return;
     d.ghost = document.createElement('img'); d.ghost.className = 'ghost'; d.ghost.src = thumbURL.get(d.id) || '';
     document.body.append(d.ghost);
   }
@@ -713,6 +709,7 @@ function poolMove(e) {
 function poolUp(e) {
   const d = poolDrag; if (!d || e.pointerId !== d.pid) return;
   poolDrag = null;
+  if (d.mode === 'scroll') return;
   if (!d.ghost) { if (e.type === 'pointerup') placeFromPool(d.id); return; }   // a tap
   d.ghost.remove();
   for (const fe of els.frames.children) fe.classList.remove('droptarget');
@@ -728,6 +725,9 @@ function poolUp(e) {
 // New frame centred on a screen point, shaped like the photo, ~45% of the page width.
 function newFrameAt(page, imgId, cx, cy) {
   const r = els.page.getBoundingClientRect(), { pxW, pxH } = pageSize(page), im = project.images[imgId];
+  const [gc, gr] = gridCR(), fx = clamp((cx - r.left) / r.width, 0, 0.999), fy = clamp((cy - r.top) / r.height, 0, 0.999);
+  const cell = cellIfEmpty(page, Math.floor(fx * gc), Math.floor(fy * gr));
+  if (cell) { const f = Object.assign({ id: uid('f'), image: null }, cell); page.frames.push(f); return f; }
   let w = 0.45, h = w * pxW / (pxH * (im.srcW / im.srcH));
   if (h > 0.9) { w *= 0.9 / h; h = 0.9; }
   const f = { id: uid('f'), w, h, image: null,
@@ -736,8 +736,9 @@ function newFrameAt(page, imgId, cx, cy) {
   return f;
 }
 function addFrame() {
-  const page = curPage(), n = page.frames.length;
-  const f = { id: uid('f'), w: 0.4, h: 0.4, x: clamp(0.3 + 0.04 * n, 0, 0.6), y: clamp(0.3 + 0.04 * n, 0, 0.6), image: null };
+  const page = curPage(), n = page.frames.length, cell = firstEmptyCell(page);
+  const f = cell ? Object.assign({ id: uid('f'), image: null }, cell)
+                 : { id: uid('f'), w: 0.4, h: 0.4, x: clamp(0.3 + 0.04 * n, 0, 0.6), y: clamp(0.3 + 0.04 * n, 0, 0.6), image: null };
   page.frames.push(f); state.sel = f.id;
   renderPage(); changed();
   toast('New frame: tap a photo in the tray to fill it');
@@ -917,7 +918,7 @@ function toast(msg, ms) {
 }
 function setBusy(on, msg) {
   state.busy = on;
-  for (const id of ['btnSettings', 'btnExport', 'btnPreset', 'btnAddFrame', 'btnDelete', 'btnReplace', 'btnOriginals']) els[id].disabled = on;
+  for (const id of ['btnSettings', 'btnExport', 'btnGutter', 'btnAddFrame', 'btnDelete', 'btnReplace', 'btnOriginals']) els[id].disabled = on;
   els.pool.style.pointerEvents = els.strip.style.pointerEvents = on ? 'none' : '';
   els.fileInput.disabled = on;
   if (on) toast(msg, 0); else els.toast.classList.remove('show');
@@ -936,28 +937,36 @@ function setMode(m) {
   for (const d of els.frames.children) d.classList.toggle('photo', m === 'photo');
   renderHandles();
 }
-// Presets (step 7): replace the page's frames; photos move into the new frames in order, same centre and zoom.
-// Gutter is a fraction of page width; between stacked frames it's converted so the physical gap matches.
-function presetFrames(kind, page) {
-  const { pxW, pxH } = pageSize(page), g = project.settings.gutter, gh = g * pxW / pxH;
-  const F = (x, y, w, h) => ({ id: uid('f'), x, y, w, h, image: null });
-  if (kind === '2up') return [F(0, 0, (1 - g) / 2, 1), F((1 + g) / 2, 0, (1 - g) / 2, 1)];
-  if (kind === '1big2') {
-    const L = 2 / 3 - g / 2, R0 = 2 / 3 + g / 2, hh = (1 - gh) / 2;
-    return [F(0, 0, L, 1), F(R0, 0, 1 - R0, hh), F(R0, (1 + gh) / 2, 1 - R0, hh)];
-  }
-  return [F(0, 0, 1, 1)];
+// Grid as layout: cells of the current grid, inset by half a gutter on interior edges (none at the page edge).
+// Gutter is a fraction of page width; across rows it's converted so the physical gap matches.
+function gutters(page) {
+  const st = project.settings, { pxW, pxH } = pageSize(page), g = st.gutterOn ? st.gutter : 0;
+  return { g, gh: g * pxW / pxH };
 }
-function applyPreset(kind) {
-  const page = curPage(), old = page.frames.filter(f => f.image), nf = presetFrames(kind, page);
-  nf.forEach((f, i) => {
-    const o = old[i]; if (!o) return;
-    f.image = { ref: o.image.ref, crop: refitCrop(project.images[o.image.ref], frameAspect(page, o), frameAspect(page, f), o.image.crop) };
-  });
-  page.frames = nf; state.sel = nf[0].id;
-  if (els.dlgPresets.open) els.dlgPresets.close();
-  renderPage(); changed();
-  log('Layout ' + kind + ' on ' + page.id);
+function gridCell(page, ci, ri) {
+  const [gc, gr] = gridCR(), { g, gh } = gutters(page);
+  const x0 = ci / gc + (ci > 0 ? g / 2 : 0), x1 = (ci + 1) / gc - (ci < gc - 1 ? g / 2 : 0);
+  const y0 = ri / gr + (ri > 0 ? gh / 2 : 0), y1 = (ri + 1) / gr - (ri < gr - 1 ? gh / 2 : 0);
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+function covered(page, fx, fy) { return page.frames.some(f => fx >= f.x && fx <= f.x + f.w && fy >= f.y && fy <= f.y + f.h); }
+function cellIfEmpty(page, ci, ri) {
+  const [gc, gr] = gridCR();
+  return covered(page, (ci + 0.5) / gc, (ri + 0.5) / gr) ? null : gridCell(page, ci, ri);
+}
+function firstEmptyCell(page) {
+  const [gc, gr] = gridCR();
+  for (let ri = 0; ri < gr; ri++) for (let ci = 0; ci < gc; ci++) { const c = cellIfEmpty(page, ci, ri); if (c) return c; }
+  return null;
+}
+function toggleGutter() {
+  project.settings.gutterOn = !project.settings.gutterOn;
+  renderGutterButton(); changed();
+  toast(project.settings.gutterOn ? 'Gutter on: frames keep a gap at grid lines and from each other' : 'Gutter off: frames meet edge to edge', 3000);
+}
+function renderGutterButton() {
+  els.btnGutter.textContent = 'Gutter ' + (project.settings.gutterOn ? 'on' : 'off');
+  els.btnGutter.classList.toggle('on', !!project.settings.gutterOn);
 }
 
 function placeImage(page, f, imgId) {
@@ -1050,10 +1059,17 @@ function onMove(e) {
 }
 
 // Snapping: frame edges lock exactly onto the trim (0, 1) and other frames' edges within snapPx screen px.
+// Per-edge targets. Gutter on: interior grid lines are approached to within half a gutter, neighbours to a full gutter.
 function snapLines(page, exceptId) {
-  const [gc, gr] = gridCR(), xs = [0, 1, ...gridLines(gc)], ys = [0, 1, ...gridLines(gr)];
-  for (const o of page.frames) if (o.id !== exceptId) { xs.push(o.x, o.x + o.w); ys.push(o.y, o.y + o.h); }
-  return { xs, ys };
+  const [gc, gr] = gridCR(), { g, gh } = gutters(page);
+  const L = [0], R = [1], T = [0], B = [1];
+  for (const v of gridLines(gc)) { L.push(v + g / 2); R.push(v - g / 2); }
+  for (const v of gridLines(gr)) { T.push(v + gh / 2); B.push(v - gh / 2); }
+  for (const o of page.frames) if (o.id !== exceptId) {
+    const ol = o.x, or = o.x + o.w, ot = o.y, ob = o.y + o.h;
+    L.push(ol, or + g); R.push(or, ol - g); T.push(ot, ob + gh); B.push(ob, ot - gh);
+  }
+  return { L, R, T, B };
 }
 function snapValue(v, lines, tol) {
   let best = null, bd = tol;
@@ -1062,19 +1078,19 @@ function snapValue(v, lines, tol) {
 }
 // Move from the gesture's start position (cumulative, so a snapped edge lets go once you pull past the threshold).
 function frameMoveTo(f, g, cx, cy) {
-  const pr = g.page, sp = project.settings.snapPx, { xs, ys } = snapLines(curPage(), f.id), guides = [];
+  const pr = g.page, sp = project.settings.snapPx, { L, R, T, B } = snapLines(curPage(), f.id), guides = [];
   const [gc, gr] = gridCR(), cxs = [0.5, ...gridLines(gc)], cys = [0.5, ...gridLines(gr)];
   let x = g.f0.x + (cx - g.x0) / pr.width, y = g.f0.y + (cy - g.y0) / pr.height;
   // Try left edge, right edge and centre; take whichever lands closest to a line.
-  const pick = (pos, size, lines, clines, tol) => {
+  const pick = (pos, size, lo, hi, clines, tol) => {
     let best = null;
-    for (const [off, ls] of [[0, lines], [size, lines], [size / 2, clines]]) {
+    for (const [off, ls] of [[0, lo], [size, hi], [size / 2, clines]]) {
       const s = snapValue(pos + off, ls, tol);
       if (s !== null && (!best || Math.abs(s - pos - off) < best.d)) best = { pos: s - off, line: s, d: Math.abs(s - pos - off) };
     }
     return best;
   };
-  const bx = pick(x, f.w, xs, cxs, sp / pr.width), by = pick(y, f.h, ys, cys, sp / pr.height);
+  const bx = pick(x, f.w, L, R, cxs, sp / pr.width), by = pick(y, f.h, T, B, cys, sp / pr.height);
   if (bx) { x = bx.pos; guides.push(['v', bx.line]); }
   if (by) { y = by.pos; guides.push(['h', by.line]); }
   f.x = clamp(x, 0.05 - f.w, 0.95); f.y = clamp(y, 0.05 - f.h, 0.95);
@@ -1082,15 +1098,14 @@ function frameMoveTo(f, g, cx, cy) {
 }
 // Handle drag: move the chosen edges (snapped), then refit the crop at the same centre and relative zoom.
 function resizeTo(f, g, cx, cy) {
-  const page = curPage(), pr = g.page, sp = project.settings.snapPx, { xs, ys } = snapLines(page, f.id), guides = [];
+  const page = curPage(), pr = g.page, sp = project.settings.snapPx, S = snapLines(page, f.id), guides = [];
   const dx = (cx - g.x0) / pr.width, dy = (cy - g.y0) / pr.height, MIN = 0.03;
-  const sx = v => { const s = snapValue(v, xs, sp / pr.width); if (s === null) return v; guides.push(['v', s]); return s; };
-  const sy = v => { const s = snapValue(v, ys, sp / pr.height); if (s === null) return v; guides.push(['h', s]); return s; };
+  const sn = (v, lines, tol, k) => { const s = snapValue(v, lines, tol); if (s === null) return v; guides.push([k, s]); return s; };
   let L = g.f0.x, T = g.f0.y, R = g.f0.x + g.f0.w, B = g.f0.y + g.f0.h;
-  if (g.resize.includes('w')) L = Math.min(sx(L + dx), R - MIN);
-  if (g.resize.includes('e')) R = Math.max(sx(R + dx), L + MIN);
-  if (g.resize.includes('n')) T = Math.min(sy(T + dy), B - MIN);
-  if (g.resize.includes('s')) B = Math.max(sy(B + dy), T + MIN);
+  if (g.resize.includes('w')) L = Math.min(sn(L + dx, S.L, sp / pr.width, 'v'), R - MIN);
+  if (g.resize.includes('e')) R = Math.max(sn(R + dx, S.R, sp / pr.width, 'v'), L + MIN);
+  if (g.resize.includes('n')) T = Math.min(sn(T + dy, S.T, sp / pr.height, 'h'), B - MIN);
+  if (g.resize.includes('s')) B = Math.max(sn(B + dy, S.B, sp / pr.height, 'h'), T + MIN);
   Object.assign(f, { x: L, y: T, w: R - L, h: B - T });
   if (f.image && g.crop0) f.image.crop = refitCrop(project.images[f.image.ref], g.a0, frameAspect(page, f), g.crop0);
   showGuides(guides); updateFrame(f); renderInfo(); changed();
@@ -1395,10 +1410,10 @@ async function resume() {
 async function boot() {
   for (const id of ['work', 'page', 'frames', 'info', 'toast', 'fileInput', 'btnSettings', 'btnExport', 'btnLog',
                     'build', 'dlgSettings', 'formSettings', 'btnApply', 'btnReset', 'outMonth', 'outCover',
-                    'logPanel', 'logText', 'logCopy', 'logClear', 'logClose', 'modeFrame', 'modePhoto', 'btnPreset',
+                    'logPanel', 'logText', 'logCopy', 'logClear', 'logClose', 'modeFrame', 'modePhoto',
                     'saved', 'dlgExport', 'expStatus', 'expProg', 'btnRender', 'btnShare', 'btnDownload', 'expList',
                     'btnExpClose', 'btnRenderOne', 'strip', 'pool', 'btnAddFrame', 'btnDelete', 'handles', 'guides', 'grid', 'btnGrid', 'btnReplace', 'replaceInput', 'btnOriginals', 'dlgOriginals',
-                    'origHint', 'origList', 'btnOrigClose', 'dlgPresets', 'btnPresetClose']) els[id] = document.getElementById(id);
+                    'origHint', 'origList', 'btnOrigClose', 'btnGutter']) els[id] = document.getElementById(id);
   els.build.textContent = BUILD;
   renderLog();
 
@@ -1412,9 +1427,7 @@ async function boot() {
   }));
   els.modeFrame.addEventListener('click', () => setMode('frame'));
   els.modePhoto.addEventListener('click', () => setMode('photo'));
-  els.btnPreset.addEventListener('click', () => els.dlgPresets.showModal());
-  for (const b of els.dlgPresets.querySelectorAll('[data-preset]')) b.addEventListener('click', safe(() => applyPreset(b.dataset.preset)));
-  els.btnPresetClose.addEventListener('click', () => els.dlgPresets.close());
+  els.btnGutter.addEventListener('click', safe(toggleGutter));
   els.btnGrid.addEventListener('click', safe(cycleGrid));
   els.btnReplace.addEventListener('click', startReplaceFrame);
   els.replaceInput.addEventListener('change', safe(onReplacePicked));
@@ -1436,21 +1449,6 @@ async function boot() {
   els.logClose.addEventListener('click', () => { els.logPanel.hidden = true; });
   els.logClear.addEventListener('click', () => { LOG.length = 0; lsSet(LOG_KEY, null); renderLog(); });
   els.logCopy.addEventListener('click', safe(copyLog));
-
-  // iOS: pointer events can't stop Safari scrolling, so claim upward drags from the tray via touchmove.
-  let poolTouch = null;
-  els.pool.addEventListener('touchstart', e => { const t = e.touches[0]; poolTouch = { x: t.clientX, y: t.clientY, vertical: null }; }, { passive: true });
-  els.pool.addEventListener('touchmove', e => {
-    if (!poolTouch) return;
-    const t = e.touches[0];
-    if (poolTouch.vertical === null) {
-      const dx = Math.abs(t.clientX - poolTouch.x), dy = Math.abs(t.clientY - poolTouch.y);
-      poolTouch.vertical = dy >= dx;
-      if (!poolTouch.vertical) poolDrag = null;      // a sideways swipe scrolls the tray
-    }
-    if (poolTouch.vertical) e.preventDefault();
-  }, { passive: false });
-  els.pool.addEventListener('touchend', () => { poolTouch = null; });
 
   const w = els.work;
   w.addEventListener('pointerdown', safe(onDown));
