@@ -116,7 +116,7 @@ dialog h2 { margin: 0 0 12px; font-size: 18px; }
 
 <script>
 /* ================= Error log (own script tag, so it still works if the main script fails to parse) ================= */
-const BUILD = '2026-12-20 12:58 step 3c';
+const BUILD = '2026-12-20 13:35 step 3d';
 // The log is kept in localStorage, so it survives a tab crash or reload.
 const LOG = [], LOG_KEY = 'pc_log', BUSY_KEY = 'pc_busy';
 function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -216,6 +216,8 @@ function uid(p) { return p + Date.now().toString(36) + Math.random().toString(36
 function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
 function mb(n) { return (n / 1048576).toFixed(1); }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// iPhone/iPad: save via the share sheet (Save N Images -> Photos); downloads go to Files and cancel each other.
+const IS_IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 function newProject() {
   return {
@@ -989,7 +991,8 @@ function openExport() {
   els.expStatus.textContent = empty.length ? 'No photo yet on: ' + empty.join(', ') + ' (they export as plain background).' : 'All 13 pages have photos.';
   els.expProg.max = 1; els.expProg.value = 0;
   els.btnRender.disabled = els.btnRenderOne.disabled = false; els.btnShare.disabled = true; els.btnDownload.disabled = true;
-  els.btnShare.textContent = 'Share';
+  els.btnShare.textContent = IS_IOS ? 'Save to Photos' : 'Share';
+  els.btnDownload.hidden = IS_IOS;
   els.expList.replaceChildren();
   els.dlgExport.showModal();
 }
@@ -1011,15 +1014,17 @@ async function renderAll(pages) {
       els.expProg.value = i + 1;
       await sleep(50);                   // let Safari release memory between pages
     }
-    els.expStatus.textContent = 'Ready. Tap Share, then Save ' + (rendered.length === 1 ? 'Image' : rendered.length + ' Images') + '.';
-    els.btnShare.textContent = 'Share ' + plural(rendered.length, 'file');
+    const n = rendered.length, saveLabel = 'Save ' + (n === 1 ? 'Image' : n + ' Images');
+    els.expStatus.textContent = IS_IOS ? 'Ready. Tap "Save ' + n + ' to Photos", then "' + saveLabel + '" in the share sheet.'
+                                       : 'Ready. Download, or Share (then ' + saveLabel + ').';
+    els.btnShare.textContent = IS_IOS ? 'Save ' + n + ' to Photos' : 'Share ' + plural(n, 'file');
     els.btnShare.disabled = els.btnDownload.disabled = false;
   } finally { busyMark(null); state.busy = false; els.btnRender.disabled = els.btnRenderOne.disabled = false; }
 }
 function addExportRow(file) {
   const row = document.createElement('div'); row.className = 'exprow';
   const s = document.createElement('span'); s.textContent = file.name + ' \u00b7 ' + mb(file.size) + ' MB';
-  const b = document.createElement('button'); b.className = 'btn'; b.textContent = 'Share';
+  const b = document.createElement('button'); b.className = 'btn'; b.textContent = IS_IOS ? 'Save' : 'Share';
   b.addEventListener('click', safe(() => shareFiles([file])));
   row.append(s, b); els.expList.append(row);
 }
