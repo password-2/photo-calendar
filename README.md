@@ -1,7 +1,7 @@
 # photo-calendar
 
-Lays out a 13-page photo calendar (cover + 12 months) and exports
-one JPEG per page for upload to a print service. Single self-contained `index.html`
+Lays out a 13-page photo calendar (cover + 12 months) and exports one JPEG per
+page for upload to a print service. Single self-contained `index.html`
 (inline CSS/JS, no dependencies, no build), hosted on GitHub Pages:
 
 https://password-2.github.io/photo-calendar/
