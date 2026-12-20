@@ -42,6 +42,9 @@ body {
 #modeFrame.on { background: var(--blue); border-color: var(--blue); color: #fff; }
 #modePhoto.on { background: var(--orange); border-color: var(--orange); color: #000; }
 #btnGutter.on { background: #2a4d2a; border-color: #4a8a4a; }
+#btnGrid { min-width: 8.4em; font-variant-numeric: tabular-nums; }
+#btnGutter { min-width: 6.4em; }
+.frame .mat { position: absolute; inset: 0; z-index: 1; pointer-events: none; border: 0 solid #fff; }
 #saved { font-size: 11px; color: #8c8; white-space: nowrap; }
 #saved.unsaved { color: #cc8; }
 #saved.error, #saved.off { color: #f66; font-weight: bold; }
@@ -145,7 +148,7 @@ dialog h2 { margin: 0 0 12px; font-size: 18px; }
 
 <script>
 /* ================= Error log (own script tag, so it still works if the main script fails to parse) ================= */
-const BUILD = '2026-12-20 16:30 step 7b';
+const BUILD = '2026-12-20 16:35 step 7c';
 // The log is kept in localStorage, so it survives a tab crash or reload.
 const LOG = [], LOG_KEY = 'pc_log', BUSY_KEY = 'pc_busy';
 function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -611,7 +614,8 @@ function renderPage() {
     const img = document.createElement('img'); img.draggable = false; img.alt = '';
     const hint = document.createElement('div'); hint.className = 'hint'; hint.textContent = 'Add photo';
     const low = document.createElement('span'); low.className = 'lowb'; low.textContent = 'LOW'; low.hidden = true;
-    d.append(img, low, hint);
+    const mat = document.createElement('div'); mat.className = 'mat';
+    d.append(img, mat, low, hint);
     updateFrameEl(d, f);
     return d;
   }));
@@ -852,15 +856,19 @@ function updateFrameEl(d, f) {
   Object.assign(d.style, { left: f.x * 100 + '%', top: f.y * 100 + '%', width: f.w * 100 + '%', height: f.h * 100 + '%' });
   d.classList.toggle('sel', state.sel === f.id);
   d.classList.toggle('photo', state.mode === 'photo');
-  const img = d.firstChild, hint = d.lastChild;
+  const img = d.firstChild, hint = d.lastChild, low = d.querySelector('.lowb'), mat = d.querySelector('.mat');
+  const sd = insetSides(f), half = sd ? project.settings.gutter / 2 * els.page.clientWidth : 0;
+  Object.assign(mat.style, { borderColor: project.settings.bg, display: sd && f.image ? '' : 'none',
+    borderLeftWidth: (sd && sd.l ? half : 0) + 'px', borderRightWidth: (sd && sd.r ? half : 0) + 'px',
+    borderTopWidth: (sd && sd.t ? half : 0) + 'px', borderBottomWidth: (sd && sd.b ? half : 0) + 'px' });
   if (f.image) {
     const url = previewURL.get(f.image.ref) || '';
     if (img.getAttribute('src') !== url) img.src = url;
     const c = f.image.crop;
     Object.assign(img.style, { width: 100 / c.w + '%', height: 100 / c.h + '%', left: -c.x / c.w * 100 + '%', top: -c.y / c.h * 100 + '%' });
     img.hidden = false; hint.hidden = true;
-    d.children[1].hidden = !isLow(project.images[f.image.ref]);
-  } else { img.hidden = true; hint.hidden = false; d.children[1].hidden = true; }
+    low.hidden = !isLow(project.images[f.image.ref]);
+  } else { img.hidden = true; hint.hidden = false; low.hidden = true; }
 }
 function updateFrame(f) { const d = frameEl(f.id); if (d) updateFrameEl(d, f); if (f.id === state.sel) renderHandles(); }
 function renderHandles() {
@@ -937,17 +945,17 @@ function setMode(m) {
   for (const d of els.frames.children) d.classList.toggle('photo', m === 'photo');
   renderHandles();
 }
-// Grid as layout: cells of the current grid, inset by half a gutter on interior edges (none at the page edge).
-// Gutter is a fraction of page width; across rows it's converted so the physical gap matches.
-function gutters(page) {
-  const st = project.settings, { pxW, pxH } = pageSize(page), g = st.gutterOn ? st.gutter : 0;
-  return { g, gh: g * pxW / pxH };
-}
+// Grid cells (exact) for + Frame and drops on empty space.
 function gridCell(page, ci, ri) {
-  const [gc, gr] = gridCR(), { g, gh } = gutters(page);
-  const x0 = ci / gc + (ci > 0 ? g / 2 : 0), x1 = (ci + 1) / gc - (ci < gc - 1 ? g / 2 : 0);
-  const y0 = ri / gr + (ri > 0 ? gh / 2 : 0), y1 = (ri + 1) / gr - (ri < gr - 1 ? gh / 2 : 0);
-  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  const [gc, gr] = gridCR();
+  return { x: ci / gc, y: ri / gr, w: 1 / gc, h: 1 / gr };
+}
+// Gutter: each photo gets half a gutter (background colour) along every edge inside the page, so two touching
+// frames show one full gutter between them. Page-edge sides stay full bleed. Drawn over the photo: crops unaffected.
+function insetSides(f) {
+  if (!project.settings.gutterOn) return null;
+  const e = 1e-6;
+  return { l: f.x > e, r: f.x + f.w < 1 - e, t: f.y > e, b: f.y + f.h < 1 - e };
 }
 function covered(page, fx, fy) { return page.frames.some(f => fx >= f.x && fx <= f.x + f.w && fy >= f.y && fy <= f.y + f.h); }
 function cellIfEmpty(page, ci, ri) {
@@ -962,7 +970,8 @@ function firstEmptyCell(page) {
 function toggleGutter() {
   project.settings.gutterOn = !project.settings.gutterOn;
   renderGutterButton(); changed();
-  toast(project.settings.gutterOn ? 'Gutter on: frames keep a gap at grid lines and from each other' : 'Gutter off: frames meet edge to edge', 3000);
+  renderPage();
+  toast(project.settings.gutterOn ? 'Gutter on' : 'Gutter off', 1200);
 }
 function renderGutterButton() {
   els.btnGutter.textContent = 'Gutter ' + (project.settings.gutterOn ? 'on' : 'off');
@@ -1059,17 +1068,11 @@ function onMove(e) {
 }
 
 // Snapping: frame edges lock exactly onto the trim (0, 1) and other frames' edges within snapPx screen px.
-// Per-edge targets. Gutter on: interior grid lines are approached to within half a gutter, neighbours to a full gutter.
+// Snap targets: the trim, the grid lines and other frames' edges (exact; the gutter is drawn, not snapped to).
 function snapLines(page, exceptId) {
-  const [gc, gr] = gridCR(), { g, gh } = gutters(page);
-  const L = [0], R = [1], T = [0], B = [1];
-  for (const v of gridLines(gc)) { L.push(v + g / 2); R.push(v - g / 2); }
-  for (const v of gridLines(gr)) { T.push(v + gh / 2); B.push(v - gh / 2); }
-  for (const o of page.frames) if (o.id !== exceptId) {
-    const ol = o.x, or = o.x + o.w, ot = o.y, ob = o.y + o.h;
-    L.push(ol, or + g); R.push(or, ol - g); T.push(ot, ob + gh); B.push(ob, ot - gh);
-  }
-  return { L, R, T, B };
+  const [gc, gr] = gridCR(), xs = [0, 1, ...gridLines(gc)], ys = [0, 1, ...gridLines(gr)];
+  for (const o of page.frames) if (o.id !== exceptId) { xs.push(o.x, o.x + o.w); ys.push(o.y, o.y + o.h); }
+  return { L: xs, R: xs, T: ys, B: ys };
 }
 function snapValue(v, lines, tol) {
   let best = null, bd = tol;
@@ -1191,6 +1194,15 @@ async function renderPageBlob(page, index, t0) {
       const L = Math.round(f.x * pxW), T = Math.round(f.y * pxH), R = Math.round((f.x + f.w) * pxW), B = Math.round((f.y + f.h) * pxH);
       const sx = c.x * W, sy = c.y * H, sw = Math.min(c.w * W, W - sx), sh = Math.min(c.h * H, H - sy);
       drawOriented(ctx, bmp.src, o, sx, sy, sw, sh, L, T, R - L, B - T);
+      const sd = insetSides(f);
+      if (sd) {
+        const ip = Math.round(project.settings.gutter * pxW / 2);
+        ctx.fillStyle = project.settings.bg;
+        if (sd.l) ctx.fillRect(L, T, ip, B - T);
+        if (sd.r) ctx.fillRect(R - ip, T, ip, B - T);
+        if (sd.t) ctx.fillRect(L, T, R - L, ip);
+        if (sd.b) ctx.fillRect(L, B - ip, R - L, ip);
+      }
     } finally { bmp.close(); }
   }
   const jpeg = await canvasBlob(cv, 'image/jpeg', 0.95);
