@@ -14,6 +14,9 @@ IndexedDB on the device you use (no sync between phone and Mac).
 - **+ Photo** (bottom left, pick several) fills the tray. Tap a tray photo to put it in the
   selected frame, or drag it up onto the page (onto a photo = swap, onto empty
   space = new frame filling that grid cell).
+- **Sort** (by the tray) switches the tray between the order added and date taken
+  (EXIF DateTimeOriginal from JPEG or HEIC, oldest first, a yy-Mmm divider per month,
+  undated photos last). Photos added before this build get their dates read on next open.
 - **Photo** mode: drag to pan, pinch / wheel / trackpad to zoom. **Frame** mode:
   move frames, drag the 8 handles to resize, pinch to scale.
 - Toolbar: row 1 = how you're editing (Undo|Redo, Frame|Photo, Grid, Gutter);

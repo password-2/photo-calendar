@@ -46,8 +46,13 @@ body {
 #btnGrid { width: 5.6em; overflow: hidden; }
 #btnOriginals { min-width: 6.9em; }
 #traybar { flex: none; display: flex; align-items: stretch; height: 80px; background: #2b2b2b; }
-#trayBtns { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 6px 0 6px 8px; }
+#trayBtns { flex: none; display: grid; grid-template-columns: auto auto; grid-template-rows: 1fr 1fr; gap: 6px; padding: 6px 0 6px 8px; }
 #trayBtns .btn { min-height: 31px; padding: 0 8px; font-size: 13px; white-space: nowrap; }
+#trayBtns #btnSort { grid-column: 2; grid-row: 1 / span 2; width: 3.9em; padding: 0; flex-direction: column; gap: 2px; line-height: 1.1; }
+#btnSort small { font-size: 10px; color: #aaa; }
+.pdiv { flex: none; align-self: stretch; display: flex; align-items: center; justify-content: center; width: 14px; margin: 0 -2px;
+  border-left: 1px solid #777; color: #ccc; font-size: 10px; white-space: nowrap; }
+.pdiv span { writing-mode: vertical-rl; transform: rotate(180deg); }
 #traybar #pool { flex: 1; min-width: 0; align-items: center; }
 #statusbar { display: flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 11px; }
 .sbtn { min-height: 26px; padding: 0 9px; border: 1px solid #555; border-radius: 6px; background: #333; color: #ddd; font: inherit; font-size: 12px; cursor: pointer; }
@@ -164,7 +169,7 @@ dialog h2 { margin: 0 0 12px; font-size: 18px; }
 
 <script>
 /* ================= Error log (own script tag, so it still works if the main script fails to parse) ================= */
-const BUILD = '2026-12-20 17:10 v1.1';
+const BUILD = '2026-12-20 23:45 v1.2';
 // The log is kept in localStorage, so it survives a tab crash or reload.
 const LOG = [], LOG_KEY = 'pc_log', BUSY_KEY = 'pc_busy';
 function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -227,7 +232,7 @@ window.addEventListener('unhandledrejection', e => { const r = e.reason; log('Pr
     <div id="handles" hidden><div class="handle" data-dir="nw"></div><div class="handle" data-dir="n"></div><div class="handle" data-dir="ne"></div><div class="handle" data-dir="e"></div><div class="handle" data-dir="se"></div><div class="handle" data-dir="s"></div><div class="handle" data-dir="sw"></div><div class="handle" data-dir="w"></div></div></div>
 </main>
 <div id="traybar">
-  <div id="trayBtns"><label class="btn" for="fileInput">+ Photo</label><button class="btn" id="btnAddFrame">+ Frame</button></div>
+  <div id="trayBtns"><label class="btn" for="fileInput">+ Photo</label><button class="btn" id="btnSort" title="Tray order: as added, or by date taken"></button><button class="btn" id="btnAddFrame">+ Frame</button></div>
   <div id="pool"></div>
 </div>
 <footer id="info"></footer>
@@ -448,18 +453,31 @@ async function decodeSource(blob) {
 }
 
 // Orientation and raw (pre-rotation) size from the file itself. JPEG: EXIF + SOF. HEIC: irot + ispe of the primary item.
+// Also the date taken (EXIF DateTimeOriginal, local clock) as 'YYYY-MM-DD HH:MM:SS', or null.
 async function readMeta(blob) {
   const dv = new DataView(await blob.slice(0, 1 << 20).arrayBuffer());
   try {
     if (dv.getUint16(0) === 0xFFD8) return parseJpegMeta(dv);
-    if (str4(dv, 4) === 'ftyp') return parseHeifMeta(dv);
+    if (str4(dv, 4) === 'ftyp') {
+      const m = parseHeifMeta(dv);
+      if (m.exif) {
+        try {
+          const ev = new DataView(await blob.slice(m.exif.off, m.exif.off + Math.min(m.exif.len, 1 << 18)).arrayBuffer());
+          let t = 4 + ev.getUint32(0);                          // HEIF Exif item: offset to the TIFF header, then data
+          if (!isTiff(ev, t)) for (t = 4; t < Math.min(64, ev.byteLength - 8) && !isTiff(ev, t); t++);
+          if (isTiff(ev, t)) m.taken = parseTiff(ev, t).taken;
+        } catch (e) { log('HEIF Exif: ' + e.message); }
+        delete m.exif;
+      }
+      return m;
+    }
   } catch (e) { log('metadata parse: ' + e.message); }
-  return { fmt: '?', orient: 1, rawW: 0, rawH: 0 };
+  return { fmt: '?', orient: 1, rawW: 0, rawH: 0, taken: null };
 }
 function str4(dv, o) { return String.fromCharCode(dv.getUint8(o), dv.getUint8(o + 1), dv.getUint8(o + 2), dv.getUint8(o + 3)); }
 
 function parseJpegMeta(dv) {
-  let off = 2, orient = 1, rawW = 0, rawH = 0;
+  let off = 2, orient = 1, rawW = 0, rawH = 0, taken = null, exifDone = false;
   while (off + 4 <= dv.byteLength) {
     if (dv.getUint8(off) !== 0xFF) break;
     const m = dv.getUint8(off + 1);
@@ -467,19 +485,43 @@ function parseJpegMeta(dv) {
     if (m === 0x01 || (m >= 0xD0 && m <= 0xD8)) { off += 2; continue; }
     if (m === 0xD9 || m === 0xDA) break;
     const len = dv.getUint16(off + 2);
-    if (m === 0xE1 && orient === 1 && dv.getUint32(off + 4) === 0x45786966) orient = exifOrientation(dv, off + 10);
+    if (m === 0xE1 && !exifDone && dv.getUint32(off + 4) === 0x45786966) {
+      exifDone = true;
+      try { ({ orient, taken } = parseTiff(dv, off + 10)); } catch (e) { log('EXIF parse: ' + e.message); }
+    }
     if (m >= 0xC0 && m <= 0xCF && m !== 0xC4 && m !== 0xC8 && m !== 0xCC) { rawH = dv.getUint16(off + 5); rawW = dv.getUint16(off + 7); break; }
     off += 2 + len;
   }
-  return { fmt: 'jpeg', orient, rawW, rawH };
+  return { fmt: 'jpeg', orient, rawW, rawH, taken };
 }
-function exifOrientation(dv, t) {
-  const le = dv.getUint16(t) === 0x4949, ifd = t + dv.getUint32(t + 4, le), n = dv.getUint16(ifd, le);
-  for (let i = 0; i < n; i++) {
-    const e = ifd + 2 + i * 12;
-    if (dv.getUint16(e, le) === 0x0112) { const o = dv.getUint16(e + 8, le); return o >= 1 && o <= 8 ? o : 1; }
-  }
-  return 1;
+function isTiff(dv, t) { return t + 8 <= dv.byteLength && (dv.getUint32(t) === 0x49492A00 || dv.getUint32(t) === 0x4D4D002A); }
+// TIFF block at t: Orientation (IFD0), and DateTimeOriginal > DateTimeDigitized (Exif IFD) > DateTime (IFD0).
+function parseTiff(dv, t) {
+  const le = dv.getUint16(t) === 0x4949;
+  const ifdTags = at => {
+    const out = {}; if (at + 2 > dv.byteLength) return out;
+    const n = dv.getUint16(at, le);
+    for (let i = 0; i < n && at + 14 + i * 12 <= dv.byteLength; i++) {
+      const e = at + 2 + i * 12, tag = dv.getUint16(e, le), type = dv.getUint16(e + 2, le), cnt = dv.getUint32(e + 4, le);
+      if (type === 3) out[tag] = dv.getUint16(e + 8, le);
+      else if (type === 4) out[tag] = dv.getUint32(e + 8, le);
+      else if (type === 2 && cnt >= 19) {
+        const o = t + dv.getUint32(e + 8, le); let str = '';
+        for (let k = 0; k < 19 && o + k < dv.byteLength; k++) str += String.fromCharCode(dv.getUint8(o + k));
+        out[tag] = str;
+      }
+    }
+    return out;
+  };
+  const d0 = ifdTags(t + dv.getUint32(t + 4, le));
+  const dx = d0[0x8769] ? ifdTags(t + d0[0x8769]) : {};
+  const o = d0[0x0112];
+  return { orient: o >= 1 && o <= 8 ? o : 1, taken: exifDate(dx[0x9003]) || exifDate(dx[0x9004]) || exifDate(d0[0x0132]) };
+}
+function exifDate(s) {
+  const m = typeof s === 'string' && /^(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)/.exec(s);
+  if (!m || +m[1] < 1900 || +m[2] < 1 || +m[2] > 12 || +m[3] < 1) return null;
+  return m[1] + '-' + m[2] + '-' + m[3] + ' ' + m[4] + ':' + m[5] + ':' + m[6];
 }
 
 function parseHeifMeta(dv) {
@@ -492,9 +534,19 @@ function parseHeifMeta(dv) {
   let meta = null;
   kids(0, dv.byteLength, (b, o) => { if (!meta && b.type === 'meta') meta = { s: o + b.hdr + 4, e: Math.min(o + b.size, dv.byteLength) }; });
   if (!meta) return { fmt: 'heif', orient: 1, rawW: 0, rawH: 0 };
-  let primary = 1, ipco = null, ipma = null;
+  let primary = 1, ipco = null, ipma = null, exifId = null, iloc = null;
   kids(meta.s, meta.e, (b, o) => {
     if (b.type === 'pitm') primary = dv.getUint8(o + 8) === 0 ? dv.getUint16(o + 12) : dv.getUint32(o + 12);
+    if (b.type === 'iloc') iloc = o;
+    if (b.type === 'iinf') {
+      const v = dv.getUint8(o + 8);
+      kids(o + (v === 0 ? 14 : 16), o + b.size, (c, p) => {
+        if (c.type !== 'infe') return;
+        const iv = dv.getUint8(p + 8); if (iv < 2) return;
+        const id = iv === 2 ? dv.getUint16(p + 12) : dv.getUint32(p + 12), ty = str4(dv, p + (iv === 2 ? 16 : 18));
+        if (ty === 'Exif' && exifId === null) exifId = id;
+      });
+    }
     if (b.type === 'iprp') kids(o + 8, o + b.size, (c, p) => {
       if (c.type === 'ipco') ipco = { s: p + 8, e: p + c.size };
       if (c.type === 'ipma') ipma = p;
@@ -522,7 +574,30 @@ function parseHeifMeta(dv) {
     if (p.type === 'imir') mirror = true;
   }
   if (mirror) log('HEIF mirror (imir) present; ignored');
-  return { fmt: 'heif', orient: [1, 8, 3, 6][angle], rawW, rawH };
+  return { fmt: 'heif', orient: [1, 8, 3, 6][angle], rawW, rawH, taken: null,
+           exif: exifId !== null && iloc !== null ? heifItemLoc(dv, iloc, exifId) : null };
+}
+// File offset and length of a HEIF item (single extent, stored in the file), from the iloc box at o.
+function heifItemLoc(dv, o, want) {
+  const v = dv.getUint8(o + 8), a = dv.getUint8(o + 12), b = dv.getUint8(o + 13);
+  const offS = a >> 4, lenS = a & 15, baseS = b >> 4, idxS = v >= 1 ? b & 15 : 0;
+  const rd = (p, n) => n === 0 ? 0 : n === 4 ? dv.getUint32(p) : n === 8 ? Number(dv.getBigUint64(p)) : n === 2 ? dv.getUint16(p) : NaN;
+  let p = o + 14, count;
+  if (v < 2) { count = dv.getUint16(p); p += 2; } else { count = dv.getUint32(p); p += 4; }
+  for (let i = 0; i < count; i++) {
+    const id = v < 2 ? dv.getUint16(p) : dv.getUint32(p); p += v < 2 ? 2 : 4;
+    let method = 0; if (v >= 1) { method = dv.getUint16(p) & 15; p += 2; }
+    p += 2;                                                     // data_reference_index
+    const base = rd(p, baseS); p += baseS;
+    const ext = dv.getUint16(p); p += 2;
+    let first = null;
+    for (let j = 0; j < ext; j++) {
+      p += idxS; const eo = rd(p, offS); p += offS; const el = rd(p, lenS); p += lenS;
+      if (j === 0) first = { off: base + eo, len: el };
+    }
+    if (id === want) return method === 0 && first && first.len > 8 ? first : null;
+  }
+  return null;
 }
 
 // Draw the rect (sx,sy,sw,sh), given in ORIENTED source px, into the dest rect.
@@ -586,6 +661,7 @@ async function ingestFile(file) {
     rec = { id, name: file.name || 'photo', bytes: file.size, srcW, srcH,
             blobKey: id + '_o', previewKey: id + '_p', thumbKey: id + '_t',
             orient: fix,                                   // orientation the app applies at export
+            taken: meta.taken || null,                     // date taken, local clock, 'YYYY-MM-DD HH:MM:SS'
             fileW: swap ? meta.rawH : meta.rawW, fileH: swap ? meta.rawW : meta.rawH };
     await store.putBlob(rec.blobKey, file);
     await store.putBlob(rec.previewKey, preview);
@@ -597,6 +673,7 @@ async function ingestFile(file) {
         bmp.width + 'x' + bmp.height + (bmp.upright ? ' via <img>' : '') +
         ', source ' + srcW + 'x' + srcH + ', file ' + (rec.fileW ? rec.fileW + 'x' + rec.fileH : '?') +
         ', orient ' + meta.orient + (meta.orient === 1 ? '' : fix === 1 ? ' (browser rotated)' : ' (app rotates)') +
+        ', taken ' + (rec.taken || 'unknown') +
         ', ' + Math.round(performance.now() - t0) + ' ms');
   } finally { bmp.close(); busyMark(null); }
   return rec;
@@ -697,24 +774,50 @@ function gotoPage(i) {
 
 function useCount(id) { let n = 0; for (const p of project.pages) for (const f of p.frames) if (f.image && f.image.ref === id) n++; return n; }
 // Pool tray: every photo loaded, with how many frames use it. Tap to put it in the selected frame.
+// Order: as added, or by date taken (oldest first, undated last) with a yy-Mmm divider at each new month.
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+let traySort = lsGet('pc_sort') === 'date' ? 'date' : 'added';
+function monthLabel(taken) { return taken ? taken.slice(2, 4) + '-' + MONTHS[+taken.slice(5, 7) - 1] : 'No date'; }
+function takenLabel(taken) { return taken ? +taken.slice(8, 10) + ' ' + MONTHS[+taken.slice(5, 7) - 1] + ' ' + taken.slice(0, 4) : 'date unknown'; }
+function toggleSort() {
+  traySort = traySort === 'date' ? 'added' : 'date'; lsSet('pc_sort', traySort);
+  renderPool(); els.pool.scrollLeft = 0;
+}
 function renderPool() {
   renderOriginalsButton();
+  els.btnSort.innerHTML = '<small>Sort</small>' + (traySort === 'date' ? 'Date' : 'Added');
   const f = selFrame(), inSel = f && f.image ? f.image.ref : null;
-  els.pool.replaceChildren(...Object.values(project.images).map(im => {
-    const t = document.createElement('div'); t.className = 'pthumb' + (im.id === inSel ? ' insel' : '');
-    const img = document.createElement('img'); img.src = thumbURL.get(im.id) || ''; img.alt = '';
-    const n = useCount(im.id), cnt = document.createElement('span');
-    cnt.className = 'cnt' + (n ? '' : ' zero'); cnt.textContent = n ? String(n) : 'new';
-    const del = document.createElement('button'); del.className = 'del'; del.textContent = '\u00d7'; del.title = 'Remove photo';
-    del.addEventListener('click', safe(async e => { e.stopPropagation(); await deleteImage(im.id); }));
-    t.append(img, cnt, del);
-    if (isLow(im)) { const l = document.createElement('span'); l.className = 'plow'; l.textContent = 'LOW'; t.append(l); }
-    t.addEventListener('pointerdown', e => poolDown(e, im.id));
-    t.addEventListener('pointermove', poolMove);
-    t.addEventListener('pointerup', safe(poolUp));
-    t.addEventListener('pointercancel', poolUp);
-    return t;
-  }));
+  let list = Object.values(project.images);
+  if (traySort === 'date') list = list.slice().sort((a, b) => (a.taken ? 0 : 1) - (b.taken ? 0 : 1) || (a.taken || '').localeCompare(b.taken || ''));
+  const out = []; let lastMonth;
+  for (const im of list) {
+    if (traySort === 'date') {
+      const mk = im.taken ? im.taken.slice(0, 7) : '';
+      if (mk !== lastMonth) {
+        lastMonth = mk;
+        const dv = document.createElement('div'), sp = document.createElement('span');
+        dv.className = 'pdiv'; sp.textContent = monthLabel(im.taken); dv.append(sp); out.push(dv);
+      }
+    }
+    out.push(poolThumb(im, inSel));
+  }
+  els.pool.replaceChildren(...out);
+}
+function poolThumb(im, inSel) {
+  const t = document.createElement('div'); t.className = 'pthumb' + (im.id === inSel ? ' insel' : '');
+  t.title = im.name + ', ' + takenLabel(im.taken);
+  const img = document.createElement('img'); img.src = thumbURL.get(im.id) || ''; img.alt = '';
+  const n = useCount(im.id), cnt = document.createElement('span');
+  cnt.className = 'cnt' + (n ? '' : ' zero'); cnt.textContent = n ? String(n) : 'new';
+  const del = document.createElement('button'); del.className = 'del'; del.textContent = '\u00d7'; del.title = 'Remove photo';
+  del.addEventListener('click', safe(async e => { e.stopPropagation(); await deleteImage(im.id); }));
+  t.append(img, cnt, del);
+  if (isLow(im)) { const l = document.createElement('span'); l.className = 'plow'; l.textContent = 'LOW'; t.append(l); }
+  t.addEventListener('pointerdown', e => poolDown(e, im.id));
+  t.addEventListener('pointermove', poolMove);
+  t.addEventListener('pointerup', safe(poolUp));
+  t.addEventListener('pointercancel', poolUp);
+  return t;
 }
 // Pool thumbnail: tap = put it in the selected frame; drag up = drop it on any frame.
 let poolDrag = null;
@@ -841,7 +944,7 @@ async function replaceEverywhere(id, file) {
     }
     const oldKeys = [old.blobKey, old.previewKey, old.thumbKey];
     for (const m of [previewURL, thumbURL]) { if (m.has(id)) URL.revokeObjectURL(m.get(id)); m.set(id, m.get(rec.id)); m.delete(rec.id); }
-    project.images[id] = Object.assign({}, rec, { id });
+    project.images[id] = Object.assign({}, rec, { id, taken: rec.taken || old.taken || null });
     delete project.images[rec.id];
     renderPage(); renderOriginals(); changed(true);
     await store.flush();                                   // the project points at the new blobs before the old go
@@ -954,10 +1057,11 @@ function renderInfo() {
   els.info.textContent = pageLabel(page) + ' (' + page.id + ')' + dot + 'export ' + pxW + x + pxH + ' px';
   if (f && f.image) {
     const im = project.images[f.image.ref];
-    els.info.textContent += '  |  ' + im.name + dot + 'source ' + im.srcW + x + im.srcH + ' px' +
+    els.info.textContent += '  |  ' + im.name + ' ';
+    if (isLow(im)) { const s = document.createElement('span'); s.className = 'low'; s.textContent = 'LOW'; els.info.append(s, ' '); }
+    els.info.append(dot.trim() + ' ' + takenLabel(im.taken) + dot + 'source ' + im.srcW + x + im.srcH + ' px' +
       (im.fileW ? ' (file ' + im.fileW + x + im.fileH + ')' : '') + dot + (im.bytes / 1048576).toFixed(1) + ' MB' +
-      dot + 'zoom ' + cropZoom(im, frameAspect(page, f), f.image.crop).toFixed(2) + x + ' ';
-    if (isLow(im)) { const s = document.createElement('span'); s.className = 'low'; s.textContent = 'LOW'; els.info.append(s); }
+      dot + 'zoom ' + cropZoom(im, frameAspect(page, f), f.image.crop).toFixed(2) + x);
   }
 }
 
@@ -1513,13 +1617,29 @@ async function resume() {
   setSaved('saved');
 }
 
+// Photos loaded before dates were kept: read them from the stored originals, once, in the background.
+async function backfillDates() {
+  const todo = Object.values(project.images).filter(im => !('taken' in im));
+  if (!todo.length) return;
+  let found = 0;
+  for (const im of todo) {
+    try {
+      const meta = await readMeta(await store.getBlob(im.blobKey));
+      if (!project.images[im.id]) continue;
+      im.taken = meta.taken || null; if (im.taken) found++;
+    } catch (e) { log('Date for ' + im.name + ': ' + e.message); }
+  }
+  log('Dates read for older photos: ' + found + ' of ' + todo.length);
+  store.scheduleSave(); renderPool(); renderInfo();
+}
+
 async function boot() {
   for (const id of ['work', 'page', 'frames', 'info', 'toast', 'fileInput', 'btnSettings', 'btnExport', 'btnLog',
                     'build', 'dlgSettings', 'formSettings', 'btnApply', 'btnReset', 'outMonth', 'outCover',
                     'logPanel', 'logText', 'logCopy', 'logClear', 'logClose', 'modeFrame', 'modePhoto',
                     'saved', 'dlgExport', 'expStatus', 'expProg', 'btnRender', 'btnShare', 'btnDownload', 'expList',
                     'btnExpClose', 'btnRenderOne', 'strip', 'pool', 'btnAddFrame', 'btnDelete', 'handles', 'guides', 'grid', 'btnGrid', 'btnReplace', 'replaceInput', 'btnOriginals', 'dlgOriginals',
-                    'origHint', 'origList', 'btnOrigClose', 'btnGutter', 'btnUndo', 'btnRedo', 'btnHelp', 'dlgHelp', 'btnHelpClose']) els[id] = document.getElementById(id);
+                    'origHint', 'origList', 'btnOrigClose', 'btnGutter', 'btnUndo', 'btnRedo', 'btnHelp', 'dlgHelp', 'btnHelpClose', 'btnSort']) els[id] = document.getElementById(id);
   els.build.textContent = BUILD;
   renderLog();
 
@@ -1535,6 +1655,7 @@ async function boot() {
   els.modePhoto.addEventListener('click', () => setMode('photo'));
   els.btnGutter.addEventListener('click', safe(toggleGutter));
   els.btnGrid.addEventListener('click', safe(cycleGrid));
+  els.btnSort.addEventListener('click', safe(toggleSort));
   els.btnUndo.addEventListener('click', safe(undo));
   els.btnRedo.addEventListener('click', safe(redo));
   document.addEventListener('keydown', e => {                     // Mac: Cmd+Z / Shift+Cmd+Z
@@ -1595,6 +1716,7 @@ async function boot() {
     } catch (e) { log('Storage persist failed: ' + e.message); }
   }
   log('Boot ' + BUILD + (window.isSecureContext ? '' : ' (not a secure context)'));
+  backfillDates();
   if (!lsGet('pc_help_seen')) els.dlgHelp.showModal();
 }
 
