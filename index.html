@@ -82,6 +82,21 @@ dialog h2 { margin: 0 0 12px; font-size: 18px; }
 .field output { color: #9cf; font-size: 12px; width: 100%; padding-left: 156px; }
 .row { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
 #expProg { width: 100%; margin-top: 10px; }
+#strip, #pool { flex: none; display: flex; gap: 6px; overflow-x: auto; padding: 6px 8px; background: #2b2b2b; }
+.ptile { flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 10px; color: #aaa; cursor: pointer; }
+.ptile .mini { position: relative; height: 38px; overflow: hidden; outline: 1px solid #555; }
+.ptile.on { color: #fff; }
+.ptile.on .mini { outline: 2px solid var(--orange); }
+.mini .mf { position: absolute; overflow: hidden; background: #bbb; }
+.mini .mf img { position: absolute; max-width: none; pointer-events: none; }
+.pthumb { flex: none; position: relative; width: 56px; height: 56px; border-radius: 6px; overflow: hidden; background: #444; cursor: pointer; }
+.pthumb img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.pthumb.insel { outline: 3px solid var(--orange); outline-offset: -3px; }
+.pthumb .cnt { position: absolute; left: 3px; bottom: 3px; background: rgba(0,0,0,.75); color: #fff; font-size: 11px; padding: 0 4px; border-radius: 4px; }
+.pthumb .cnt.zero { background: rgba(26,115,232,.9); }
+.pthumb .del { position: absolute; right: 0; top: 0; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 0 0 0 6px;
+  background: rgba(0,0,0,.65); color: #fff; font-size: 15px; line-height: 24px; }
+#pool:empty::before { content: "Photo pool is empty: tap Add photo (you can pick several)"; color: #888; font-size: 12px; padding: 20px 4px; }
 #expList { max-height: 40vh; overflow: auto; }
 .exprow { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 13px; }
 .exprow span { flex: 1; }
@@ -98,7 +113,7 @@ dialog h2 { margin: 0 0 12px; font-size: 18px; }
 
 <script>
 /* ================= Error log (own script tag, so it still works if the main script fails to parse) ================= */
-const BUILD = '2026-12-20 12:02 step 2c';
+const BUILD = '2026-12-20 12:12 step 3';
 // The log is kept in localStorage, so it survives a tab crash or reload.
 const LOG = [], LOG_KEY = 'pc_log', BUSY_KEY = 'pc_busy';
 function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -143,9 +158,11 @@ window.addEventListener('unhandledrejection', e => { const r = e.reason; log('Pr
   <button class="btn" id="btnLog">Log <span id="logBadge"></span></button>
   <span id="build"></span>
 </header>
+<nav id="strip"></nav>
 <main id="work">
   <div id="page"><div id="frames"></div><div id="trim"></div></div>
 </main>
+<div id="pool"></div>
 <footer id="info"></footer>
 <div id="toast"></div>
 
@@ -167,7 +184,8 @@ window.addEventListener('unhandledrejection', e => { const r = e.reason; log('Pr
   <h2>Export</h2>
   <div id="expStatus"></div>
   <progress id="expProg" value="0" max="1"></progress>
-  <div class="row"><button class="btn primary" id="btnRender">Render</button><button class="btn primary" id="btnShare" disabled>Share</button><button class="btn" id="btnDownload" disabled>Download</button></div>
+  <div class="row"><button class="btn primary" id="btnRender">Render all 13</button><button class="btn" id="btnRenderOne">Render this page</button></div>
+  <div class="row"><button class="btn primary" id="btnShare" disabled>Share</button><button class="btn" id="btnDownload" disabled>Download</button></div>
   <div id="expList"></div>
   <div class="row"><span class="grow"></span><button class="btn" id="btnExpClose">Close</button></div>
 </dialog>
@@ -205,8 +223,9 @@ function newProject() {
 }
 
 let project = newProject();
-const state = { page: 1, sel: null, mode: 'photo', busy: false };  // step 2: page 01_jan only
+const state = { page: clamp(parseInt(lsGet('pc_page') || '1', 10) || 0, 0, 12), sel: null, mode: 'photo', busy: false };
 const previewURL = new Map();        // imageId -> object URL of its preview
+const thumbURL = new Map();          // imageId -> object URL of its thumbnail (strip and pool)
 let els = {};
 let BITMAP_OPTS = { imageOrientation: 'from-image' };
 let BITMAP_ORIENTS = true;           // set by probe: does createImageBitmap(blob) apply EXIF orientation?
@@ -482,6 +501,7 @@ async function ingestFile(file) {
     await store.putBlob(rec.previewKey, preview);
     await store.putBlob(rec.thumbKey, thumb);
     previewURL.set(id, URL.createObjectURL(preview));
+    thumbURL.set(id, URL.createObjectURL(thumb));
     project.images[id] = rec;
     log('Loaded ' + rec.name + ' (' + meta.fmt + ', ' + (file.type || '?') + ', ' + mb(file.size) + ' MB): decoded ' +
         bmp.width + 'x' + bmp.height + (bmp.upright ? ' via <img>' : '') +
@@ -543,7 +563,64 @@ function renderPage() {
     updateFrameEl(d, f);
     return d;
   }));
-  renderInfo();
+  renderInfo(); renderStrip(); renderPool();
+}
+
+function pageLabel(p) { return p.id === '00_cover' ? 'Cover' : p.id.slice(3, 4).toUpperCase() + p.id.slice(4); }
+// Page strip: a mini version of each page, drawn from the thumbnails with the same crop maths.
+function renderStrip() {
+  els.strip.replaceChildren(...project.pages.map((p, i) => {
+    const t = document.createElement('div'); t.className = 'ptile' + (i === state.page ? ' on' : '');
+    const mini = document.createElement('div'); mini.className = 'mini';
+    mini.style.width = Math.round(38 * pageAspect(p)) + 'px'; mini.style.background = project.settings.bg;
+    for (const f of p.frames) {
+      const d = document.createElement('div'); d.className = 'mf';
+      Object.assign(d.style, { left: f.x * 100 + '%', top: f.y * 100 + '%', width: f.w * 100 + '%', height: f.h * 100 + '%' });
+      if (f.image && thumbURL.has(f.image.ref)) {
+        const c = f.image.crop, img = document.createElement('img');
+        img.src = thumbURL.get(f.image.ref); img.alt = '';
+        Object.assign(img.style, { width: 100 / c.w + '%', height: 100 / c.h + '%', left: -c.x / c.w * 100 + '%', top: -c.y / c.h * 100 + '%' });
+        d.append(img);
+      }
+      mini.append(d);
+    }
+    const lab = document.createElement('span'); lab.textContent = pageLabel(p);
+    t.append(mini, lab);
+    t.addEventListener('click', () => gotoPage(i));
+    return t;
+  }));
+  const on = els.strip.children[state.page];
+  if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+function gotoPage(i) {
+  if (state.busy) return;
+  state.page = i; lsSet('pc_page', String(i));
+  const p = curPage(); state.sel = p.frames[0] ? p.frames[0].id : null;
+  renderPage();
+}
+
+function useCount(id) { let n = 0; for (const p of project.pages) for (const f of p.frames) if (f.image && f.image.ref === id) n++; return n; }
+// Pool tray: every photo loaded, with how many frames use it. Tap to put it in the selected frame.
+function renderPool() {
+  const f = selFrame(), inSel = f && f.image ? f.image.ref : null;
+  els.pool.replaceChildren(...Object.values(project.images).map(im => {
+    const t = document.createElement('div'); t.className = 'pthumb' + (im.id === inSel ? ' insel' : '');
+    const img = document.createElement('img'); img.src = thumbURL.get(im.id) || ''; img.alt = '';
+    const n = useCount(im.id), cnt = document.createElement('span');
+    cnt.className = 'cnt' + (n ? '' : ' zero'); cnt.textContent = n ? String(n) : 'new';
+    const del = document.createElement('button'); del.className = 'del'; del.textContent = '\u00d7'; del.title = 'Remove photo';
+    del.addEventListener('click', safe(async e => { e.stopPropagation(); await deleteImage(im.id); }));
+    t.append(img, cnt, del);
+    t.addEventListener('click', () => placeFromPool(im.id));
+    return t;
+  }));
+}
+function placeFromPool(id) {
+  if (state.busy) return;
+  const page = curPage(), f = selFrame() || page.frames[0];
+  if (!f) { toast('No frame on this page: tap 1-up'); return; }
+  placeImage(page, f, id); state.sel = f.id;
+  renderPage(); changed();
 }
 
 function updateFrameEl(d, f) {
@@ -564,13 +641,13 @@ function updateFrame(f) { const d = frameEl(f.id); if (d) updateFrameEl(d, f); }
 function selectFrame(id) {
   state.sel = id;
   for (const d of els.frames.children) d.classList.toggle('sel', d.dataset.id === id);
-  renderInfo();
+  renderInfo(); renderPool();
 }
 
 function renderInfo() {
   const page = curPage(), { pxW, pxH } = pageSize(page), f = selFrame();
   const x = '\u00d7', dot = ' \u00b7 ';
-  els.info.textContent = page.id + dot + 'export ' + pxW + x + pxH + ' px';
+  els.info.textContent = pageLabel(page) + ' (' + page.id + ')' + dot + 'export ' + pxW + x + pxH + ' px';
   if (f && f.image) {
     const im = project.images[f.image.ref];
     els.info.textContent += '  |  ' + im.name + dot + 'source ' + im.srcW + x + im.srcH + ' px' +
@@ -589,10 +666,12 @@ function toast(msg, ms) {
 function setBusy(on, msg) {
   state.busy = on;
   for (const id of ['btnSettings', 'btnExport', 'btnPreset']) els[id].disabled = on;
+  els.pool.style.pointerEvents = els.strip.style.pointerEvents = on ? 'none' : '';
   els.fileInput.disabled = on;
   if (on) toast(msg, 0); else els.toast.classList.remove('show');
 }
-function changed() { store.scheduleSave(); }
+let stripTimer = 0;
+function changed() { store.scheduleSave(); clearTimeout(stripTimer); stripTimer = setTimeout(renderStrip, 300); }
 function setSaved(s) {
   if (!els.saved) return;
   els.saved.textContent = { saved: 'saved', unsaved: 'saving...', error: 'SAVE FAILED', off: 'NO AUTOSAVE' }[s] || s;
@@ -613,39 +692,44 @@ async function preset1up() {
     f.image = { ref: keep.image.ref, crop: refitCrop(img, frameAspect(page, keep), frameAspect(page, f), keep.image.crop) };
   }
   page.frames = [f]; state.sel = f.id;
-  await dropUnusedImages();
   renderPage(); changed();
 }
 
 function placeImage(page, f, imgId) {
   f.image = { ref: imgId, crop: makeCrop(project.images[imgId], frameAspect(page, f), 0.5, 0.5, 1) };
 }
-// Step 1 has no pool yet, so drop images no frame uses.
-async function dropUnusedImages() {
-  const used = new Set();
-  for (const p of project.pages) for (const f of p.frames) if (f.image) used.add(f.image.ref);
-  for (const id of Object.keys(project.images)) {
-    if (used.has(id)) continue;
-    const im = project.images[id];
-    await store.delBlob(im.blobKey); await store.delBlob(im.previewKey); await store.delBlob(im.thumbKey);
-    URL.revokeObjectURL(previewURL.get(id)); previewURL.delete(id);
-    delete project.images[id];
-  }
+// Remove a photo from the pool, every frame that uses it, and storage.
+async function deleteImage(id) {
+  const im = project.images[id]; if (!im) return;
+  const n = useCount(id);
+  if (!confirm('Remove this photo' + (n ? ' from ' + plural(n, 'frame') + ' and' : '') + ' from the pool?')) return;
+  for (const p of project.pages) for (const f of p.frames) if (f.image && f.image.ref === id) f.image = null;
+  delete project.images[id];
+  for (const m of [previewURL, thumbURL]) { if (m.has(id)) URL.revokeObjectURL(m.get(id)); m.delete(id); }
+  renderPage(); changed();
+  await store.delBlob(im.blobKey); await store.delBlob(im.previewKey); await store.delBlob(im.thumbKey);
+  log('Removed ' + im.name);
 }
 
+// Add photos to the pool, one at a time. The first one also fills the selected frame if it is empty.
 async function addFiles(files) {
-  const file = [...files].find(f => /^image\//.test(f.type) || /\.(heic|heif|jpe?g|png)$/i.test(f.name));
-  if (!file) { toast('No image in that drop'); return; }
-  if (files.length > 1) toast('Step 1 uses the first photo only');
-  setBusy(true, 'Loading ' + file.name + '...');
+  const list = [...files].filter(f => /^image\//.test(f.type) || /\.(heic|heif|jpe?g|png)$/i.test(f.name));
+  if (!list.length) { toast('No image in that drop'); return; }
+  setBusy(true, 'Loading 1/' + list.length + '...');
+  let placed = false, ok = 0;
   try {
-    const rec = await ingestFile(file);
-    const page = curPage(), f = selFrame() || page.frames[0];
-    placeImage(page, f, rec.id);
-    await dropUnusedImages();
-    state.sel = f.id;
-    renderPage(); changed();
+    for (let i = 0; i < list.length; i++) {
+      toast('Loading ' + (i + 1) + '/' + list.length + '...', 0);
+      try {
+        const rec = await ingestFile(list[i]); ok++;
+        const page = curPage(), f = selFrame() || page.frames[0];
+        if (!placed && f && !f.image) { placeImage(page, f, rec.id); state.sel = f.id; placed = true; renderPage(); }
+        else renderPool();
+        changed();
+      } catch (e) { log('Could not load ' + list[i].name + ': ' + (e && e.message), 'error'); }
+    }
   } finally { setBusy(false); }
+  if (ok < list.length) toast(ok + ' of ' + list.length + ' photos loaded (see Log)', 4000);
 }
 
 /* ================= 8. Gestures ================= */
@@ -827,22 +911,21 @@ function download(blob, name) {
 
 // Render builds every file first; Share is a separate tap because Safari needs a fresh gesture.
 let rendered = [];                       // [File]
-function exportPages() { return [curPage()]; }   // step 3: all 13 pages
 function plural(n, w) { return n + ' ' + w + (n === 1 ? '' : 's'); }
 function openExport() {
-  const pages = exportPages();
   rendered = [];
-  els.expStatus.textContent = plural(pages.length, 'page') + ': ' + pages.map(p => p.id).join(', ');
-  els.expProg.max = pages.length; els.expProg.value = 0;
-  els.btnRender.disabled = false; els.btnShare.disabled = true; els.btnDownload.disabled = true;
-  els.btnShare.textContent = 'Share ' + plural(pages.length, 'file');
+  const empty = project.pages.filter(p => !p.frames.some(f => f.image)).map(pageLabel);
+  els.expStatus.textContent = empty.length ? 'No photo yet on: ' + empty.join(', ') + ' (they export as plain background).' : 'All 13 pages have photos.';
+  els.expProg.max = 1; els.expProg.value = 0;
+  els.btnRender.disabled = els.btnRenderOne.disabled = false; els.btnShare.disabled = true; els.btnDownload.disabled = true;
+  els.btnShare.textContent = 'Share';
   els.expList.replaceChildren();
   els.dlgExport.showModal();
 }
-async function renderAll() {
-  const pages = exportPages(), t0 = Math.floor(Date.now() / 1000) * 1000;   // page-order dates start here
-  rendered = []; els.expList.replaceChildren();
-  els.btnRender.disabled = els.btnShare.disabled = els.btnDownload.disabled = true;
+async function renderAll(pages) {
+  const t0 = Math.floor(Date.now() / 1000) * 1000;   // page-order dates start here (cover = +0 s)
+  rendered = []; els.expList.replaceChildren(); els.expProg.max = pages.length; els.expProg.value = 0;
+  els.btnRender.disabled = els.btnRenderOne.disabled = els.btnShare.disabled = els.btnDownload.disabled = true;
   state.busy = true;
   try {
     for (let i = 0; i < pages.length; i++) {
@@ -858,8 +941,9 @@ async function renderAll() {
       await sleep(50);                   // let Safari release memory between pages
     }
     els.expStatus.textContent = 'Ready. Tap Share, then Save ' + (rendered.length === 1 ? 'Image' : rendered.length + ' Images') + '.';
+    els.btnShare.textContent = 'Share ' + plural(rendered.length, 'file');
     els.btnShare.disabled = els.btnDownload.disabled = false;
-  } finally { busyMark(null); state.busy = false; els.btnRender.disabled = false; }
+  } finally { busyMark(null); state.busy = false; els.btnRender.disabled = els.btnRenderOne.disabled = false; }
 }
 function addExportRow(file) {
   const row = document.createElement('div'); row.className = 'exprow';
@@ -925,8 +1009,8 @@ function applySettings() {
 async function resetProject() {
   if (!confirm('Reset the project? This removes every photo and layout.')) return;
   await store.clearAll();
-  for (const u of previewURL.values()) URL.revokeObjectURL(u);
-  previewURL.clear();
+  for (const m of [previewURL, thumbURL]) { for (const u of m.values()) URL.revokeObjectURL(u); m.clear(); }
+  state.page = 1; lsSet('pc_page', '1');
   project = newProject();
   state.sel = curPage().frames[0].id;
   els.dlgSettings.close();
@@ -950,7 +1034,10 @@ async function resume() {
   if (!saved || saved.version !== 1 || !Array.isArray(saved.pages) || saved.pages.length !== PAGE_IDS.length) return;
   project = saved;
   for (const id of Object.keys(project.images)) {
-    try { previewURL.set(id, URL.createObjectURL(await store.getBlob(project.images[id].previewKey))); }
+    try {
+      previewURL.set(id, URL.createObjectURL(await store.getBlob(project.images[id].previewKey)));
+      thumbURL.set(id, URL.createObjectURL(await store.getBlob(project.images[id].thumbKey)));
+    }
     catch (e) { log('Photo ' + project.images[id].name + ' missing from storage; removed', 'error'); delete project.images[id]; }
   }
   for (const p of project.pages) for (const f of p.frames) if (f.image && !project.images[f.image.ref]) f.image = null;
@@ -963,7 +1050,7 @@ async function boot() {
                     'build', 'dlgSettings', 'formSettings', 'btnApply', 'btnReset', 'outMonth', 'outCover',
                     'logPanel', 'logText', 'logCopy', 'logClear', 'logClose', 'modeFrame', 'modePhoto', 'btnPreset',
                     'saved', 'dlgExport', 'expStatus', 'expProg', 'btnRender', 'btnShare', 'btnDownload', 'expList',
-                    'btnExpClose']) els[id] = document.getElementById(id);
+                    'btnExpClose', 'btnRenderOne', 'strip', 'pool']) els[id] = document.getElementById(id);
   els.build.textContent = BUILD;
   renderLog();
 
@@ -979,7 +1066,8 @@ async function boot() {
   els.modePhoto.addEventListener('click', () => setMode('photo'));
   els.btnPreset.addEventListener('click', safe(preset1up));
   els.btnExport.addEventListener('click', safe(openExport));
-  els.btnRender.addEventListener('click', safe(renderAll));
+  els.btnRender.addEventListener('click', safe(() => renderAll(project.pages)));
+  els.btnRenderOne.addEventListener('click', safe(() => renderAll([curPage()])));
   els.btnShare.addEventListener('click', safe(() => shareFiles(rendered)));
   els.btnDownload.addEventListener('click', safe(downloadAll));
   els.btnExpClose.addEventListener('click', () => els.dlgExport.close());
