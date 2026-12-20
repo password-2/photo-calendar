@@ -11,13 +11,16 @@ IndexedDB on the device you use (no sync between phone and Mac).
 
 ## Using it
 
-- **Add photo** (pick several) fills the tray. Tap a tray photo to put it in the
+- **+ Photo** (bottom left, pick several) fills the tray. Tap a tray photo to put it in the
   selected frame, or drag it up onto the page (onto a photo = swap, onto empty
   space = new frame filling that grid cell).
 - **Photo** mode: drag to pan, pinch / wheel / trackpad to zoom. **Frame** mode:
   move frames, drag the 8 handles to resize, pinch to scale.
+- Toolbar: row 1 = how you're editing (Undo|Redo, Frame|Photo, Grid, Gutter);
+  row 2 = the selected frame (Replace, Delete) and output (Originals, Export);
+  **+ Photo** and **+ Frame** sit with the tray at the bottom.
 - **Grid** cycles 1x1, 2x1, 3x2, Custom (set in Settings); frame edges and centres
-  snap to grid lines, the trim and other frames. **+ Frame** fills the next empty
+  snap to grid lines, the trim and other frames. **+ Frame** (by the tray) fills the next empty
   cell. **Gutter** gives each photo half a gutter (background colour) on every
   edge inside the page, so touching photos show one full gutter; nothing at the trim.
 - Red **LOW** = source long edge below 3000 px (WhatsApp / old shared-album copy).

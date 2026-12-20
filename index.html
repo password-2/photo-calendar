@@ -34,12 +34,21 @@ body {
 #build { font-size: 11px; color: #999; white-space: nowrap; }
 #logBadge:not(:empty) { background: var(--red); color: #fff; border-radius: 9px; padding: 0 6px; font-size: 12px; }
 .vh { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
- /* Fixed grid: every button has its own cell, so nothing moves when labels or states change. 4 across on a phone. */
-#tools { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-@media (min-width: 760px) { #tools { grid-template-columns: repeat(12, minmax(0, 1fr)); } }
-#tools .btn { min-width: 0; padding: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#modeFrame { border-radius: 8px 0 0 8px; margin-right: -6px; }
-#modePhoto { border-radius: 0 8px 8px 0; }
+/* Toolbar rows by purpose: how you're editing / the selected frame and output. Labels don't change width. */
+.trow { display: flex; align-items: center; gap: 6px; }
+.trow + .trow { margin-top: 6px; }
+.trow .btn { flex: none; padding: 0 9px; white-space: nowrap; }
+.seg { display: inline-flex; flex: none; }
+.seg .btn { border-radius: 0; }
+.seg .btn:first-child { border-radius: 8px 0 0 8px; }
+.seg .btn:last-child { border-radius: 0 8px 8px 0; border-left: 0; }
+.btn.icon { width: 42px; padding: 0; font-size: 19px; }
+#btnGrid { width: 5.6em; overflow: hidden; }
+#btnOriginals { min-width: 6.9em; }
+#traybar { flex: none; display: flex; align-items: stretch; height: 80px; background: #2b2b2b; }
+#trayBtns { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 6px 0 6px 8px; }
+#trayBtns .btn { min-height: 31px; padding: 0 8px; font-size: 13px; white-space: nowrap; }
+#traybar #pool { flex: 1; min-width: 0; align-items: center; }
 #statusbar { display: flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 11px; }
 .sbtn { min-height: 26px; padding: 0 9px; border: 1px solid #555; border-radius: 6px; background: #333; color: #ddd; font: inherit; font-size: 12px; cursor: pointer; }
 #saved { min-width: 7em; }
@@ -47,6 +56,7 @@ body {
 #modePhoto.on { background: var(--orange); border-color: var(--orange); color: #000; }
 #btnGutter.on { background: #2a4d2a; border-color: #4a8a4a; }
 #btnGrid { font-variant-numeric: tabular-nums; }
+.btn.on-off.on { background: #2a4d2a; border-color: #4a8a4a; }
 .frame .mat { position: absolute; inset: 0; z-index: 1; pointer-events: none; border: 0 solid #fff; }
 #saved { font-size: 11px; color: #8c8; white-space: nowrap; }
 #saved.unsaved { color: #cc8; }
@@ -85,7 +95,8 @@ body {
 
 #info {
   padding: 4px 8px calc(4px + env(safe-area-inset-bottom)); background: var(--bar);
-  font-size: 12px; color: #ccc;
+  font-size: 12px; line-height: 1.3; color: #ccc;
+  height: calc(2.6em + 8px + env(safe-area-inset-bottom)); overflow: hidden;   /* fixed 2 lines: the tray never jumps */
 }
 #info .low { color: #fff; background: var(--red); padding: 0 4px; border-radius: 3px; font-weight: bold; }
 
@@ -122,7 +133,7 @@ dialog h2 { margin: 0 0 12px; font-size: 18px; }
 .pthumb .cnt.zero { background: rgba(26,115,232,.9); }
 .pthumb .del { position: absolute; right: 0; top: 0; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 0 0 0 6px;
   background: rgba(0,0,0,.65); color: #fff; font-size: 15px; line-height: 24px; }
-#pool:empty::before { content: "Photo pool is empty: tap Add photo (you can pick several)"; color: #888; font-size: 12px; padding: 20px 4px; }
+#pool:empty::before { content: "Tray is empty: tap + Photo (you can pick several)"; color: #888; font-size: 12px; padding: 0 4px; }
 #expList { max-height: 40vh; overflow: auto; }
 .exprow { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 13px; }
 .exprow span { flex: 1; }
@@ -153,7 +164,7 @@ dialog h2 { margin: 0 0 12px; font-size: 18px; }
 
 <script>
 /* ================= Error log (own script tag, so it still works if the main script fails to parse) ================= */
-const BUILD = '2026-12-20 16:50 v1';
+const BUILD = '2026-12-20 17:00 v1.1';
 // The log is kept in localStorage, so it survives a tab crash or reload.
 const LOG = [], LOG_KEY = 'pc_log', BUSY_KEY = 'pc_busy';
 function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -187,17 +198,16 @@ window.addEventListener('unhandledrejection', e => { const r = e.reason; log('Pr
 <body>
 <!-- ================= 2. HTML shell ================= -->
 <header id="bar">
-  <div id="tools">
-    <label class="btn" for="fileInput">Add photo</label>
-    <button class="btn" id="modeFrame">Frame</button>
-    <button class="btn on" id="modePhoto">Photo</button>
-    <button class="btn" id="btnAddFrame">+ Frame</button>
-    <button class="btn" id="btnDelete">Delete</button>
+  <div class="trow">
+    <span class="seg"><button class="btn icon" id="btnUndo" title="Undo" disabled>&#8630;</button><button class="btn icon" id="btnRedo" title="Redo" disabled>&#8631;</button></span>
+    <span class="seg"><button class="btn" id="modeFrame">Frame</button><button class="btn on" id="modePhoto">Photo</button></span>
+    <button class="btn" id="btnGrid" title="Grid: 1x1, 2x1, 3x2, Custom">Grid</button>
+    <button class="btn on-off" id="btnGutter" title="Gap between photos">Gutter</button>
+  </div>
+  <div class="trow">
     <button class="btn" id="btnReplace">Replace</button>
-    <button class="btn" id="btnUndo" disabled>Undo</button>
-    <button class="btn" id="btnRedo" disabled>Redo</button>
-    <button class="btn" id="btnGrid">Grid</button>
-    <button class="btn" id="btnGutter">Gutter</button>
+    <button class="btn" id="btnDelete">Delete</button>
+    <span class="grow"></span>
     <button class="btn" id="btnOriginals" disabled>Originals</button>
     <button class="btn primary" id="btnExport">Export</button>
   </div>
@@ -216,7 +226,10 @@ window.addEventListener('unhandledrejection', e => { const r = e.reason; log('Pr
   <div id="page"><div id="frames"></div><div id="grid"></div><div id="trim"></div><div id="guides"></div>
     <div id="handles" hidden><div class="handle" data-dir="nw"></div><div class="handle" data-dir="n"></div><div class="handle" data-dir="ne"></div><div class="handle" data-dir="e"></div><div class="handle" data-dir="se"></div><div class="handle" data-dir="s"></div><div class="handle" data-dir="sw"></div><div class="handle" data-dir="w"></div></div></div>
 </main>
-<div id="pool"></div>
+<div id="traybar">
+  <div id="trayBtns"><label class="btn" for="fileInput">+ Photo</label><button class="btn" id="btnAddFrame">+ Frame</button></div>
+  <div id="pool"></div>
+</div>
 <footer id="info"></footer>
 <div id="toast"></div>
 
@@ -248,7 +261,7 @@ window.addEventListener('unhandledrejection', e => { const r = e.reason; log('Pr
 <dialog id="dlgHelp">
   <h2>Photo calendar</h2>
   <ul class="help">
-    <li><b>Add photo</b> (pick several) fills the tray. Tap a photo to put it in the selected frame, or drag it up onto the page.</li>
+    <li><b>+ Photo</b> (pick several) fills the tray at the bottom. Tap a photo to put it in the selected frame, or drag it up onto the page.</li>
     <li><b>Photo</b> mode: drag to pan, pinch to zoom. <b>Frame</b> mode: move frames, drag the handles to resize. <b>Grid</b> gives snap lines, <b>+ Frame</b> fills the next empty cell, <b>Gutter</b> adds the gap between photos.</li>
     <li>Red <b>LOW</b> = a low-res copy: AirDrop the original, then <b>Originals</b> &rarr; Replace.</li>
     <li><b>Export</b> &rarr; Render all 13 &rarr; Save 13 to Photos, then upload to your print service. Work is saved on this device only: open it at least weekly, or add it to the Home Screen.</li>
@@ -635,7 +648,7 @@ function renderPage() {
   els.frames.replaceChildren(...curPage().frames.map(f => {
     const d = document.createElement('div'); d.className = 'frame'; d.dataset.id = f.id;
     const img = document.createElement('img'); img.draggable = false; img.alt = '';
-    const hint = document.createElement('div'); hint.className = 'hint'; hint.textContent = 'Add photo';
+    const hint = document.createElement('div'); hint.className = 'hint'; hint.textContent = 'Tap a photo below';
     const low = document.createElement('span'); low.className = 'lowb'; low.textContent = 'LOW'; low.hidden = true;
     const mat = document.createElement('div'); mat.className = 'mat';
     d.append(img, mat, low, hint);
@@ -909,7 +922,8 @@ function gridLines(n) { const out = []; for (let k = 1; k < (n || 1); k++) out.p
 function renderGrid() {
   const [c, r] = gridCR(), mk = (k, v) => { const g = document.createElement('div'); g.className = 'gl ' + k; g.style[k === 'v' ? 'left' : 'top'] = v * 100 + '%'; return g; };
   els.grid.replaceChildren(...gridLines(c).map(v => mk('v', v)), ...gridLines(r).map(v => mk('h', v)));
-  els.btnGrid.textContent = (project.settings.gridMode === 3 ? 'Custom ' : 'Grid ') + c + '\u00d7' + r;
+  els.btnGrid.textContent = '\u25a6 ' + c + '\u00d7' + r + (project.settings.gridMode === 3 ? '*' : '');
+  els.btnGrid.title = 'Grid ' + c + 'x' + r + (project.settings.gridMode === 3 ? ' (custom, set in Settings)' : '') + ': tap to cycle';
 }
 function cycleGrid() {
   project.settings.gridMode = ((project.settings.gridMode | 0) + 1) % 4;
@@ -928,7 +942,13 @@ function selectFrame(id) {
   renderInfo(); renderPool(); renderHandles();
 }
 
+function renderSelButtons() {
+  const f = selFrame();
+  els.btnDelete.disabled = state.busy || !f;
+  els.btnReplace.disabled = state.busy || !f || !f.image;
+}
 function renderInfo() {
+  renderSelButtons();
   const page = curPage(), { pxW, pxH } = pageSize(page), f = selFrame();
   const x = '\u00d7', dot = ' \u00b7 ';
   els.info.textContent = pageLabel(page) + ' (' + page.id + ')' + dot + 'export ' + pxW + x + pxH + ' px';
@@ -953,7 +973,7 @@ function setBusy(on, msg) {
   els.pool.style.pointerEvents = els.strip.style.pointerEvents = on ? 'none' : '';
   els.fileInput.disabled = on;
   if (on) toast(msg, 0); else { els.toast.classList.remove('show'); renderOriginalsButton(); }
-  renderHistButtons();
+  renderHistButtons(); renderSelButtons();
 }
 let stripTimer = 0;
 // discrete = a one-shot action (button, drop); otherwise a gesture, closed when the fingers lift or after a pause.
@@ -1047,8 +1067,8 @@ function toggleGutter() {
   toast(project.settings.gutterOn ? 'Gutter on' : 'Gutter off', 1200);
 }
 function renderGutterButton() {
-  els.btnGutter.textContent = 'Gutter ' + (project.settings.gutterOn ? 'on' : 'off');
   els.btnGutter.classList.toggle('on', !!project.settings.gutterOn);
+  els.btnGutter.setAttribute('aria-pressed', project.settings.gutterOn ? 'true' : 'false');
 }
 
 function placeImage(page, f, imgId) {
