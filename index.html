@@ -89,7 +89,10 @@ dialog h2 { margin: 0 0 12px; font-size: 18px; }
 .ptile.on .mini { outline: 2px solid var(--orange); }
 .mini .mf { position: absolute; overflow: hidden; background: #bbb; }
 .mini .mf img { position: absolute; max-width: none; pointer-events: none; }
-.pthumb { flex: none; position: relative; width: 56px; height: 56px; border-radius: 6px; overflow: hidden; background: #444; cursor: pointer; }
+.pthumb { flex: none; position: relative; width: 56px; height: 56px; border-radius: 6px; overflow: hidden; background: #444; cursor: pointer; touch-action: pan-x; }
+.ghost { position: fixed; width: 64px; height: 64px; margin: -32px 0 0 -32px; object-fit: cover; border-radius: 8px; opacity: .85;
+  pointer-events: none; z-index: 60; box-shadow: 0 4px 14px rgba(0,0,0,.6); }
+.frame.droptarget::before { content: ""; position: absolute; inset: 0; border: 4px dashed #fff; z-index: 3; pointer-events: none; }
 .pthumb img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
 .pthumb.insel { outline: 3px solid var(--orange); outline-offset: -3px; }
 .pthumb .cnt { position: absolute; left: 3px; bottom: 3px; background: rgba(0,0,0,.75); color: #fff; font-size: 11px; padding: 0 4px; border-radius: 4px; }
@@ -113,7 +116,7 @@ dialog h2 { margin: 0 0 12px; font-size: 18px; }
 
 <script>
 /* ================= Error log (own script tag, so it still works if the main script fails to parse) ================= */
-const BUILD = '2026-12-20 12:12 step 3';
+const BUILD = '2026-12-20 12:25 step 3b';
 // The log is kept in localStorage, so it survives a tab crash or reload.
 const LOG = [], LOG_KEY = 'pc_log', BUSY_KEY = 'pc_busy';
 function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -611,9 +614,48 @@ function renderPool() {
     const del = document.createElement('button'); del.className = 'del'; del.textContent = '\u00d7'; del.title = 'Remove photo';
     del.addEventListener('click', safe(async e => { e.stopPropagation(); await deleteImage(im.id); }));
     t.append(img, cnt, del);
-    t.addEventListener('click', () => placeFromPool(im.id));
+    t.addEventListener('pointerdown', e => poolDown(e, im.id));
+    t.addEventListener('pointermove', poolMove);
+    t.addEventListener('pointerup', safe(poolUp));
+    t.addEventListener('pointercancel', poolUp);
     return t;
   }));
+}
+// Pool thumbnail: tap = put it in the selected frame; drag up = drop it on any frame.
+let poolDrag = null;
+function poolDown(e, id) {
+  if (state.busy || e.target.closest('.del') || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  poolDrag = { id, pid: e.pointerId, x0: e.clientX, y0: e.clientY, el: e.currentTarget, ghost: null };
+  try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) {}
+}
+function frameAt(x, y) {
+  for (const el of document.elementsFromPoint(x, y)) if (el.classList && el.classList.contains('frame')) return el;
+  return null;
+}
+function poolMove(e) {
+  const d = poolDrag; if (!d || e.pointerId !== d.pid) return;
+  if (!d.ghost) {
+    if (Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 10) return;
+    d.ghost = document.createElement('img'); d.ghost.className = 'ghost'; d.ghost.src = thumbURL.get(d.id) || '';
+    document.body.append(d.ghost);
+  }
+  e.preventDefault();
+  d.ghost.style.left = e.clientX + 'px'; d.ghost.style.top = e.clientY + 'px';
+  const t = frameAt(e.clientX, e.clientY);
+  for (const fe of els.frames.children) fe.classList.toggle('droptarget', fe === t);
+}
+function poolUp(e) {
+  const d = poolDrag; if (!d || e.pointerId !== d.pid) return;
+  poolDrag = null;
+  if (!d.ghost) { if (e.type === 'pointerup') placeFromPool(d.id); return; }   // a tap
+  d.ghost.remove();
+  for (const fe of els.frames.children) fe.classList.remove('droptarget');
+  if (e.type !== 'pointerup') return;
+  const t = frameAt(e.clientX, e.clientY);
+  if (!t) { toast('Drop the photo on a frame'); return; }
+  const page = curPage(), f = frameById(t.dataset.id);
+  placeImage(page, f, d.id); state.sel = f.id;
+  renderPage(); changed();
 }
 function placeFromPool(id) {
   if (state.busy) return;
