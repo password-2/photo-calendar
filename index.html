@@ -98,7 +98,7 @@ dialog h2 { margin: 0 0 12px; font-size: 18px; }
 
 <script>
 /* ================= Error log (own script tag, so it still works if the main script fails to parse) ================= */
-const BUILD = '2026-12-20 11:45 step 2';
+const BUILD = '2026-12-20 11:58 step 2b';
 // The log is kept in localStorage, so it survives a tab crash or reload.
 const LOG = [], LOG_KEY = 'pc_log', BUSY_KEY = 'pc_busy';
 function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -215,7 +215,7 @@ let BITMAP_ORIENTS = true;           // set by probe: does createImageBitmap(blo
 // Stores: blobs (key -> {type, buf}, an ArrayBuffer copy, so nothing depends on the picker's temp file)
 // and project ('current' -> JSON string). Falls back to memory if IndexedDB won't open.
 const store = {
-  db: null, mem: new Map(), timer: 0, saving: null, dirty: false,
+  db: null, dead: false, mem: new Map(), timer: 0, saving: null, dirty: false,
   async open() {
     try {
       this.db = await new Promise((res, rej) => {
@@ -223,43 +223,84 @@ const store = {
         r.onupgradeneeded = () => { const d = r.result; for (const s of ['blobs', 'project']) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s); };
         r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); r.onblocked = () => rej(new Error('blocked'));
       });
-    } catch (e) { log('IndexedDB unavailable, autosave off: ' + (e && e.message), 'error'); setSaved('off'); }
+      this.db.onclose = () => { log('IndexedDB connection closed by the browser'); this.db = null; };
+      this.db.onversionchange = () => { if (this.db) this.db.close(); this.db = null; };
+    } catch (e) { this.lost(e); }
   },
-  write(name, fn) {
+  // Autosave can't work here (e.g. an in-app preview): keep going in memory and say so once.
+  lost(e) {
+    if (this.dead) return;
+    this.dead = true; this.db = null;
+    log('Autosave off, working in memory only: ' + (e && (e.name + ': ' + e.message)), 'error');
+    setSaved('off');
+    toast('Autosave unavailable here. Open the GitHub Pages link in Safari.', 6000);
+  },
+  async ensure() { if (!this.db && !this.dead) await this.open(); return !!this.db; },
+  _tx(name, mode, fn) {
     return new Promise((res, rej) => {
-      const t = this.db.transaction(name, 'readwrite'); fn(t.objectStore(name));
-      t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('transaction aborted'));
+      const t = this.db.transaction(name, mode), r = fn(t.objectStore(name));
+      t.oncomplete = () => res(r && 'result' in r ? r.result : undefined);
+      t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('transaction aborted'));
     });
   },
-  read(name, key) {
-    return new Promise((res, rej) => { const r = this.db.transaction(name).objectStore(name).get(key); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  // One retry with a fresh connection if Safari closed the old one.
+  async tx(name, mode, fn) {
+    for (let i = 0; ; i++) {
+      if (!(await this.ensure())) throw new Error('IndexedDB unavailable');
+      try { return await this._tx(name, mode, fn); }
+      catch (e) {
+        if (i === 0 && e && e.name === 'InvalidStateError') { log('IndexedDB connection lost; reopening'); this.db = null; continue; }
+        throw e;
+      }
+    }
   },
   async putBlob(key, blob) {
-    if (!this.db) { this.mem.set(key, blob); return; }
-    const rec = { type: blob.type || 'application/octet-stream', buf: await blob.arrayBuffer() };
-    await this.write('blobs', s => s.put(rec, key));
+    if (!this.dead) {
+      try {
+        const rec = { type: blob.type || 'application/octet-stream', buf: await blob.arrayBuffer() };
+        await this.tx('blobs', 'readwrite', s => s.put(rec, key));
+        return;
+      } catch (e) { this.lost(e); }
+    }
+    this.mem.set(key, blob);
   },
   async getBlob(key) {
-    if (!this.db) { const b = this.mem.get(key); if (!b) throw new Error('missing blob ' + key); return b; }
-    const rec = await this.read('blobs', key);
-    if (!rec) throw new Error('missing blob ' + key);
-    return new Blob([rec.buf], { type: rec.type });
+    if (this.mem.has(key)) return this.mem.get(key);
+    if (!this.dead) {
+      const rec = await this.tx('blobs', 'readonly', s => s.get(key));
+      if (rec) return new Blob([rec.buf], { type: rec.type });
+    }
+    throw new Error('missing blob ' + key);
   },
-  async delBlob(key) { if (!this.db) { this.mem.delete(key); return; } await this.write('blobs', s => s.delete(key)); },
+  async delBlob(key) {
+    this.mem.delete(key);
+    if (!this.dead) { try { await this.tx('blobs', 'readwrite', s => s.delete(key)); } catch (e) { this.lost(e); } }
+  },
   async clearAll() {
     this.mem.clear();
-    if (this.db) { await this.write('blobs', s => s.clear()); await this.write('project', s => s.clear()); }
+    if (!this.dead) {
+      try { await this.tx('blobs', 'readwrite', s => s.clear()); await this.tx('project', 'readwrite', s => s.clear()); }
+      catch (e) { this.lost(e); }
+    }
   },
-  async loadProject() { if (!this.db) return null; const j = await this.read('project', 'current'); return j ? JSON.parse(j) : null; },
-  scheduleSave() { this.dirty = true; if (this.db) setSaved('unsaved'); clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 300); },
+  async loadProject() {
+    if (this.dead) return null;
+    const j = await this.tx('project', 'readonly', s => s.get('current'));
+    return j ? JSON.parse(j) : null;
+  },
+  scheduleSave() {
+    this.dirty = true;
+    if (this.dead) return;
+    setSaved('unsaved'); clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 300);
+  },
   async flush() {
     clearTimeout(this.timer);
     if (this.saving) await this.saving;
-    if (!this.dirty || !this.db) return;
+    if (!this.dirty || this.dead) return;
     this.dirty = false;
-    this.saving = this.write('project', s => s.put(JSON.stringify(project), 'current'))
+    this.saving = this.tx('project', 'readwrite', s => s.put(JSON.stringify(project), 'current'))
       .then(() => setSaved(this.dirty ? 'unsaved' : 'saved'))
-      .catch(e => { this.dirty = true; setSaved('error'); log('Autosave failed: ' + (e && e.message), 'error'); })
+      .catch(e => { if (this.dead) { setSaved('off'); return; } this.dirty = true; setSaved('error'); log('Autosave failed: ' + (e && (e.name + ': ' + e.message)), 'error'); })
       .finally(() => { this.saving = null; });
     await this.saving;
   }
