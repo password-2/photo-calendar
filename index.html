@@ -25,7 +25,7 @@ body {
 }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-  min-height: 36px; padding: 0 12px; border: 1px solid #555; border-radius: 8px;
+  min-height: 36px; padding: 0 10px; border: 1px solid #555; border-radius: 8px;
   background: #333; color: #eee; font: inherit; cursor: pointer;
 }
 .btn:disabled { opacity: .4; cursor: default; }
@@ -67,7 +67,7 @@ body {
 #info .low { color: #fff; background: var(--red); padding: 0 4px; border-radius: 3px; font-weight: bold; }
 
 #toast {
-  position: fixed; left: 50%; bottom: 60px; transform: translateX(-50%); z-index: 50;
+  position: fixed; left: 50%; top: 42%; transform: translateX(-50%); z-index: 50;
   background: rgba(0, 0, 0, .85); color: #fff; padding: 8px 14px; border-radius: 8px;
   max-width: 90vw; pointer-events: none; opacity: 0; transition: opacity .2s;
 }
@@ -116,7 +116,7 @@ dialog h2 { margin: 0 0 12px; font-size: 18px; }
 
 <script>
 /* ================= Error log (own script tag, so it still works if the main script fails to parse) ================= */
-const BUILD = '2026-12-20 12:25 step 3b';
+const BUILD = '2026-12-20 12:58 step 3c';
 // The log is kept in localStorage, so it survives a tab crash or reload.
 const LOG = [], LOG_KEY = 'pc_log', BUSY_KEY = 'pc_busy';
 function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -154,6 +154,8 @@ window.addEventListener('unhandledrejection', e => { const r = e.reason; log('Pr
   <input class="vh" type="file" id="fileInput" accept="image/*" multiple>
   <span class="seg"><button class="btn" id="modeFrame">Frame</button><button class="btn on" id="modePhoto">Photo</button></span>
   <button class="btn" id="btnPreset">1-up</button>
+  <button class="btn" id="btnAddFrame">+ Frame</button>
+  <button class="btn" id="btnDelete">Delete</button>
   <button class="btn" id="btnSettings">Settings</button>
   <button class="btn primary" id="btnExport">Export</button>
   <span class="grow"></span>
@@ -651,16 +653,43 @@ function poolUp(e) {
   d.ghost.remove();
   for (const fe of els.frames.children) fe.classList.remove('droptarget');
   if (e.type !== 'pointerup') return;
-  const t = frameAt(e.clientX, e.clientY);
-  if (!t) { toast('Drop the photo on a frame'); return; }
-  const page = curPage(), f = frameById(t.dataset.id);
+  const t = frameAt(e.clientX, e.clientY), page = curPage();
+  let f;
+  if (t) f = frameById(t.dataset.id);
+  else if (els.work.contains(document.elementFromPoint(e.clientX, e.clientY))) f = newFrameAt(page, d.id, e.clientX, e.clientY);
+  else { toast('Drop the photo on the page'); return; }
   placeImage(page, f, d.id); state.sel = f.id;
+  renderPage(); changed();
+}
+// New frame centred on a screen point, shaped like the photo, ~45% of the page width.
+function newFrameAt(page, imgId, cx, cy) {
+  const r = els.page.getBoundingClientRect(), { pxW, pxH } = pageSize(page), im = project.images[imgId];
+  let w = 0.45, h = w * pxW / (pxH * (im.srcW / im.srcH));
+  if (h > 0.9) { w *= 0.9 / h; h = 0.9; }
+  const f = { id: uid('f'), w, h, image: null,
+              x: clamp((cx - r.left) / r.width - w / 2, 0, 1 - w), y: clamp((cy - r.top) / r.height - h / 2, 0, 1 - h) };
+  page.frames.push(f);
+  return f;
+}
+function addFrame() {
+  const page = curPage(), n = page.frames.length;
+  const f = { id: uid('f'), w: 0.4, h: 0.4, x: clamp(0.3 + 0.04 * n, 0, 0.6), y: clamp(0.3 + 0.04 * n, 0, 0.6), image: null };
+  page.frames.push(f); state.sel = f.id;
+  renderPage(); changed();
+  toast('New frame: tap a photo in the tray to fill it');
+}
+function deleteFrame() {
+  const f = selFrame(); if (!f) { toast('Tap a frame first'); return; }
+  const page = curPage();
+  page.frames = page.frames.filter(x => x !== f);
+  state.sel = page.frames.length ? page.frames[page.frames.length - 1].id : null;
   renderPage(); changed();
 }
 function placeFromPool(id) {
   if (state.busy) return;
-  const page = curPage(), f = selFrame() || page.frames[0];
-  if (!f) { toast('No frame on this page: tap 1-up'); return; }
+  const page = curPage();
+  let f = selFrame() || page.frames[0];
+  if (!f) { f = { id: uid('f'), x: 0, y: 0, w: 1, h: 1, image: null }; page.frames.push(f); }
   placeImage(page, f, id); state.sel = f.id;
   renderPage(); changed();
 }
@@ -707,7 +736,7 @@ function toast(msg, ms) {
 }
 function setBusy(on, msg) {
   state.busy = on;
-  for (const id of ['btnSettings', 'btnExport', 'btnPreset']) els[id].disabled = on;
+  for (const id of ['btnSettings', 'btnExport', 'btnPreset', 'btnAddFrame', 'btnDelete']) els[id].disabled = on;
   els.pool.style.pointerEvents = els.strip.style.pointerEvents = on ? 'none' : '';
   els.fileInput.disabled = on;
   if (on) toast(msg, 0); else els.toast.classList.remove('show');
@@ -1092,7 +1121,7 @@ async function boot() {
                     'build', 'dlgSettings', 'formSettings', 'btnApply', 'btnReset', 'outMonth', 'outCover',
                     'logPanel', 'logText', 'logCopy', 'logClear', 'logClose', 'modeFrame', 'modePhoto', 'btnPreset',
                     'saved', 'dlgExport', 'expStatus', 'expProg', 'btnRender', 'btnShare', 'btnDownload', 'expList',
-                    'btnExpClose', 'btnRenderOne', 'strip', 'pool']) els[id] = document.getElementById(id);
+                    'btnExpClose', 'btnRenderOne', 'strip', 'pool', 'btnAddFrame', 'btnDelete']) els[id] = document.getElementById(id);
   els.build.textContent = BUILD;
   renderLog();
 
@@ -1107,6 +1136,8 @@ async function boot() {
   els.modeFrame.addEventListener('click', () => setMode('frame'));
   els.modePhoto.addEventListener('click', () => setMode('photo'));
   els.btnPreset.addEventListener('click', safe(preset1up));
+  els.btnAddFrame.addEventListener('click', safe(addFrame));
+  els.btnDelete.addEventListener('click', safe(deleteFrame));
   els.btnExport.addEventListener('click', safe(openExport));
   els.btnRender.addEventListener('click', safe(() => renderAll(project.pages)));
   els.btnRenderOne.addEventListener('click', safe(() => renderAll([curPage()])));
@@ -1121,6 +1152,21 @@ async function boot() {
   els.logClose.addEventListener('click', () => { els.logPanel.hidden = true; });
   els.logClear.addEventListener('click', () => { LOG.length = 0; lsSet(LOG_KEY, null); renderLog(); });
   els.logCopy.addEventListener('click', safe(copyLog));
+
+  // iOS: pointer events can't stop Safari scrolling, so claim upward drags from the tray via touchmove.
+  let poolTouch = null;
+  els.pool.addEventListener('touchstart', e => { const t = e.touches[0]; poolTouch = { x: t.clientX, y: t.clientY, vertical: null }; }, { passive: true });
+  els.pool.addEventListener('touchmove', e => {
+    if (!poolTouch) return;
+    const t = e.touches[0];
+    if (poolTouch.vertical === null) {
+      const dx = Math.abs(t.clientX - poolTouch.x), dy = Math.abs(t.clientY - poolTouch.y);
+      poolTouch.vertical = dy >= dx;
+      if (!poolTouch.vertical) poolDrag = null;      // a sideways swipe scrolls the tray
+    }
+    if (poolTouch.vertical) e.preventDefault();
+  }, { passive: false });
+  els.pool.addEventListener('touchend', () => { poolTouch = null; });
 
   const w = els.work;
   w.addEventListener('pointerdown', safe(onDown));
