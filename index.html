@@ -64,6 +64,10 @@ body {
 .handle[data-dir=ne] { left: 100%; top: 0; cursor: nesw-resize; } .handle[data-dir=e] { left: 100%; top: 50%; cursor: ew-resize; }
 .handle[data-dir=se] { left: 100%; top: 100%; cursor: nwse-resize; } .handle[data-dir=s] { left: 50%; top: 100%; cursor: ns-resize; }
 .handle[data-dir=sw] { left: 0; top: 100%; cursor: nesw-resize; } .handle[data-dir=w] { left: 0; top: 50%; cursor: ew-resize; }
+#grid { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
+#grid .gl { position: absolute; }
+#grid .gl.v { top: 0; bottom: 0; border-left: 1px dotted rgba(255, 80, 80, .85); }
+#grid .gl.h { left: 0; right: 0; border-top: 1px dotted rgba(255, 80, 80, .85); }
 #guides { position: absolute; inset: 0; pointer-events: none; z-index: 6; }
 .guide { position: absolute; background: #0ff; }
 .guide.v { top: -25%; bottom: -25%; width: 1px; margin-left: -0.5px; }
@@ -128,7 +132,7 @@ dialog h2 { margin: 0 0 12px; font-size: 18px; }
 
 <script>
 /* ================= Error log (own script tag, so it still works if the main script fails to parse) ================= */
-const BUILD = '2026-12-20 15:00 step 4';
+const BUILD = '2026-12-20 15:20 step 4c';
 // The log is kept in localStorage, so it survives a tab crash or reload.
 const LOG = [], LOG_KEY = 'pc_log', BUSY_KEY = 'pc_busy';
 function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -166,6 +170,7 @@ window.addEventListener('unhandledrejection', e => { const r = e.reason; log('Pr
   <input class="vh" type="file" id="fileInput" accept="image/*" multiple>
   <span class="seg"><button class="btn" id="modeFrame">Frame</button><button class="btn on" id="modePhoto">Photo</button></span>
   <button class="btn" id="btnPreset">1-up</button>
+  <button class="btn" id="btnGrid">Grid</button>
   <button class="btn" id="btnAddFrame">+ Frame</button>
   <button class="btn" id="btnDelete">Delete</button>
   <button class="btn" id="btnSettings">Settings</button>
@@ -177,7 +182,7 @@ window.addEventListener('unhandledrejection', e => { const r = e.reason; log('Pr
 </header>
 <nav id="strip"></nav>
 <main id="work">
-  <div id="page"><div id="frames"></div><div id="trim"></div><div id="guides"></div>
+  <div id="page"><div id="frames"></div><div id="grid"></div><div id="trim"></div><div id="guides"></div>
     <div id="handles" hidden><div class="handle" data-dir="nw"></div><div class="handle" data-dir="n"></div><div class="handle" data-dir="ne"></div><div class="handle" data-dir="e"></div><div class="handle" data-dir="se"></div><div class="handle" data-dir="s"></div><div class="handle" data-dir="sw"></div><div class="handle" data-dir="w"></div></div></div>
 </main>
 <div id="pool"></div>
@@ -193,6 +198,7 @@ window.addEventListener('unhandledrejection', e => { const r = e.reason; log('Pr
     <div class="field"><span>Background</span><input name="bg" type="color"></div>
     <div class="field"><span>Preset gutter (x page W)</span><input name="gutter" type="number" step="0.005" min="0" max="0.2"></div>
     <div class="field"><span>Snap distance (screen px)</span><input name="snapPx" type="number" step="1" min="0"></div>
+    <div class="field"><span>Grid columns x rows</span><input name="gridCols" type="number" step="1" min="1" max="12"> x <input name="gridRows" type="number" step="1" min="1" max="12"><output>1 x 1 = no grid. Editor only; frames snap to it.</output></div>
     <div class="row"><button class="btn" value="cancel">Cancel</button><button class="btn primary" type="button" id="btnApply">Apply</button></div>
     <div class="row"><button class="btn danger" type="button" id="btnReset">Reset project...</button></div>
   </form>
@@ -236,7 +242,7 @@ function newProject() {
   return {
     version: 1,
     settings: { aspectW: 297, aspectH: 210, coverAspectW: 210, coverAspectH: 244,
-                minLongEdge: 3000, bg: '#ffffff', gutter: 0.02, snapPx: 8 },
+                minLongEdge: 3000, bg: '#ffffff', gutter: 0.02, snapPx: 8, gridCols: 1, gridRows: 1 },
     images: {},
     pages: PAGE_IDS.map(id => ({ id, frames: [{ id: uid('f'), x: 0, y: 0, w: 1, h: 1, image: null }] }))
   };
@@ -583,7 +589,7 @@ function renderPage() {
     updateFrameEl(d, f);
     return d;
   }));
-  renderInfo(); renderStrip(); renderPool(); renderHandles();
+  renderInfo(); renderStrip(); renderPool(); renderHandles(); renderGrid();
 }
 
 function pageLabel(p) { return p.id === '00_cover' ? 'Cover' : p.id.slice(3, 4).toUpperCase() + p.id.slice(4); }
@@ -727,6 +733,19 @@ function renderHandles() {
   const f = selFrame(), show = !!f && state.mode === 'frame';
   els.handles.hidden = !show;
   if (show) Object.assign(els.handles.style, { left: f.x * 100 + '%', top: f.y * 100 + '%', width: f.w * 100 + '%', height: f.h * 100 + '%' });
+}
+// Reference grid, columns x rows: lines at k/cols across and k/rows down (1 x 1 = none).
+function gridLines(n) { const out = []; for (let k = 1; k < (n || 1); k++) out.push(k / n); return out; }
+function renderGrid() {
+  const st = project.settings, mk = (k, v) => { const g = document.createElement('div'); g.className = 'gl ' + k; g.style[k === 'v' ? 'left' : 'top'] = v * 100 + '%'; return g; };
+  els.grid.replaceChildren(...gridLines(st.gridCols).map(v => mk('v', v)), ...gridLines(st.gridRows).map(v => mk('h', v)));
+  els.btnGrid.textContent = 'Grid ' + st.gridCols + '\u00d7' + st.gridRows;
+}
+const GRID_CYCLE = [[1, 1], [2, 1], [3, 2]];
+function cycleGrid() {
+  const st = project.settings, i = GRID_CYCLE.findIndex(([c, r]) => c === st.gridCols && r === st.gridRows);
+  [st.gridCols, st.gridRows] = GRID_CYCLE[(i + 1) % GRID_CYCLE.length];
+  renderGrid(); changed();
 }
 function showGuides(list) {
   els.guides.replaceChildren(...list.map(([k, v]) => {
@@ -884,7 +903,7 @@ function onMove(e) {
 
 // Snapping: frame edges lock exactly onto the trim (0, 1) and other frames' edges within snapPx screen px.
 function snapLines(page, exceptId) {
-  const xs = [0, 1], ys = [0, 1];
+  const xs = [0, 1, ...gridLines(project.settings.gridCols)], ys = [0, 1, ...gridLines(project.settings.gridRows)];
   for (const o of page.frames) if (o.id !== exceptId) { xs.push(o.x, o.x + o.w); ys.push(o.y, o.y + o.h); }
   return { xs, ys };
 }
@@ -896,13 +915,20 @@ function snapValue(v, lines, tol) {
 // Move from the gesture's start position (cumulative, so a snapped edge lets go once you pull past the threshold).
 function frameMoveTo(f, g, cx, cy) {
   const pr = g.page, sp = project.settings.snapPx, { xs, ys } = snapLines(curPage(), f.id), guides = [];
+  const cxs = [0.5, ...gridLines(project.settings.gridCols)], cys = [0.5, ...gridLines(project.settings.gridRows)];
   let x = g.f0.x + (cx - g.x0) / pr.width, y = g.f0.y + (cy - g.y0) / pr.height;
-  const l = snapValue(x, xs, sp / pr.width), r = snapValue(x + f.w, xs, sp / pr.width);
-  if (l !== null && (r === null || Math.abs(l - x) <= Math.abs(r - x - f.w))) { x = l; guides.push(['v', l]); }
-  else if (r !== null) { x = r - f.w; guides.push(['v', r]); }
-  const t = snapValue(y, ys, sp / pr.height), b = snapValue(y + f.h, ys, sp / pr.height);
-  if (t !== null && (b === null || Math.abs(t - y) <= Math.abs(b - y - f.h))) { y = t; guides.push(['h', t]); }
-  else if (b !== null) { y = b - f.h; guides.push(['h', b]); }
+  // Try left edge, right edge and centre; take whichever lands closest to a line.
+  const pick = (pos, size, lines, clines, tol) => {
+    let best = null;
+    for (const [off, ls] of [[0, lines], [size, lines], [size / 2, clines]]) {
+      const s = snapValue(pos + off, ls, tol);
+      if (s !== null && (!best || Math.abs(s - pos - off) < best.d)) best = { pos: s - off, line: s, d: Math.abs(s - pos - off) };
+    }
+    return best;
+  };
+  const bx = pick(x, f.w, xs, cxs, sp / pr.width), by = pick(y, f.h, ys, cys, sp / pr.height);
+  if (bx) { x = bx.pos; guides.push(['v', bx.line]); }
+  if (by) { y = by.pos; guides.push(['h', by.line]); }
   f.x = clamp(x, 0.05 - f.w, 0.95); f.y = clamp(y, 0.05 - f.h, 0.95);
   showGuides(guides); updateFrame(f); changed();
 }
@@ -1142,7 +1168,8 @@ function openSettings() {
 function readSettingsForm() {
   const f = els.formSettings.elements, n = k => parseFloat(f[k].value);
   return { aspectW: n('aspectW'), aspectH: n('aspectH'), coverAspectW: n('coverAspectW'), coverAspectH: n('coverAspectH'),
-           minLongEdge: n('minLongEdge'), bg: f.bg.value, gutter: n('gutter'), snapPx: n('snapPx') };
+           minLongEdge: n('minLongEdge'), bg: f.bg.value, gutter: n('gutter'), snapPx: n('snapPx'),
+           gridCols: n('gridCols'), gridRows: n('gridRows') };
 }
 function updateSettingsOut() {
   const s = readSettingsForm(), x = ' \u00d7 ';
@@ -1154,7 +1181,8 @@ function updateSettingsOut() {
 function applySettings() {
   const s = readSettingsForm();
   const bad = ['aspectW', 'aspectH', 'coverAspectW', 'coverAspectH'].some(k => !(s[k] > 0)) ||
-              !(s.minLongEdge >= 0) || !(s.gutter >= 0 && s.gutter < 0.5) || !(s.snapPx >= 0);
+              !(s.minLongEdge >= 0) || !(s.gutter >= 0 && s.gutter < 0.5) || !(s.snapPx >= 0) ||
+              ![s.gridCols, s.gridRows].every(v => Number.isInteger(v) && v >= 1 && v <= 12);
   if (bad) { toast('Check the numbers'); return; }
   const oldA = new Map();
   for (const p of project.pages) for (const f of p.frames) if (f.image) oldA.set(f, frameAspect(p, f));
@@ -1195,6 +1223,8 @@ async function resume() {
   const saved = await store.loadProject();
   if (!saved || saved.version !== 1 || !Array.isArray(saved.pages) || saved.pages.length !== PAGE_IDS.length) return;
   project = saved;
+  project.settings = Object.assign(newProject().settings, saved.settings);
+  delete project.settings.gridX; delete project.settings.gridY;      // from a short-lived 15:15 build
   for (const id of Object.keys(project.images)) {
     try {
       previewURL.set(id, URL.createObjectURL(await store.getBlob(project.images[id].previewKey)));
@@ -1212,7 +1242,7 @@ async function boot() {
                     'build', 'dlgSettings', 'formSettings', 'btnApply', 'btnReset', 'outMonth', 'outCover',
                     'logPanel', 'logText', 'logCopy', 'logClear', 'logClose', 'modeFrame', 'modePhoto', 'btnPreset',
                     'saved', 'dlgExport', 'expStatus', 'expProg', 'btnRender', 'btnShare', 'btnDownload', 'expList',
-                    'btnExpClose', 'btnRenderOne', 'strip', 'pool', 'btnAddFrame', 'btnDelete', 'handles', 'guides']) els[id] = document.getElementById(id);
+                    'btnExpClose', 'btnRenderOne', 'strip', 'pool', 'btnAddFrame', 'btnDelete', 'handles', 'guides', 'grid', 'btnGrid']) els[id] = document.getElementById(id);
   els.build.textContent = BUILD;
   renderLog();
 
@@ -1227,6 +1257,7 @@ async function boot() {
   els.modeFrame.addEventListener('click', () => setMode('frame'));
   els.modePhoto.addEventListener('click', () => setMode('photo'));
   els.btnPreset.addEventListener('click', safe(preset1up));
+  els.btnGrid.addEventListener('click', safe(cycleGrid));
   els.btnAddFrame.addEventListener('click', safe(addFrame));
   els.btnDelete.addEventListener('click', safe(deleteFrame));
   els.btnExport.addEventListener('click', safe(openExport));
