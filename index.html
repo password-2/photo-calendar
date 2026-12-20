@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Photo calendar</title>
+<link rel="icon" href="data:,">
+<style>
+/* ================= 1. CSS ================= */
+:root { --blue: #1a73e8; --orange: #f80; --red: #d00; --bar: #222; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; }
+body {
+  display: flex; flex-direction: column; height: 100vh; height: 100dvh;
+  font: 14px/1.3 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  background: #555; color: #eee; overflow: hidden;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
+#bar {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding: 6px max(6px, env(safe-area-inset-right)) 6px max(6px, env(safe-area-inset-left));
+  padding-top: max(6px, env(safe-area-inset-top));
+  background: var(--bar);
+}
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-height: 36px; padding: 0 12px; border: 1px solid #555; border-radius: 8px;
+  background: #333; color: #eee; font: inherit; cursor: pointer;
+}
+.btn:disabled { opacity: .4; cursor: default; }
+.btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+.btn.danger { background: #611; border-color: #a33; }
+.grow { flex: 1; }
+#build { font-size: 11px; color: #999; white-space: nowrap; }
+#logBadge:not(:empty) { background: var(--red); color: #fff; border-radius: 9px; padding: 0 6px; font-size: 12px; }
+.vh { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+
+#work { position: relative; flex: 1; overflow: hidden; background: #777; touch-action: none; }
+#page { position: absolute; background: #fff; }
+#frames { position: absolute; inset: 0; }
+.frame { position: absolute; overflow: hidden; background: #ccc; }
+.frame img {
+  position: absolute; display: block; max-width: none; max-height: none;
+  pointer-events: none; -webkit-user-drag: none; user-select: none;
+}
+.frame .hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #666; font-size: 16px; pointer-events: none; }
+.frame.sel::after { content: ""; position: absolute; inset: 0; border: 3px solid var(--blue); pointer-events: none; z-index: 2; }
+.frame.sel.photo::after { border-color: var(--orange); }
+/* Trim line, plus dimming of anything outside the page (overflow) */
+#trim { position: absolute; inset: 0; pointer-events: none; z-index: 5;
+  outline: 2px solid var(--red); box-shadow: 0 0 0 100vmax rgba(60, 60, 60, .55); }
+
+#info {
+  padding: 4px 8px calc(4px + env(safe-area-inset-bottom)); background: var(--bar);
+  font-size: 12px; color: #ccc;
+}
+#info .low { color: #fff; background: var(--red); padding: 0 4px; border-radius: 3px; font-weight: bold; }
+
+#toast {
+  position: fixed; left: 50%; bottom: 60px; transform: translateX(-50%); z-index: 50;
+  background: rgba(0, 0, 0, .85); color: #fff; padding: 8px 14px; border-radius: 8px;
+  max-width: 90vw; pointer-events: none; opacity: 0; transition: opacity .2s;
+}
+#toast.show { opacity: 1; }
+
+dialog { border: 0; border-radius: 12px; padding: 16px; background: #2a2a2a; color: #eee; max-width: 420px; width: 92vw; }
+dialog::backdrop { background: rgba(0, 0, 0, .5); }
+dialog h2 { margin: 0 0 12px; font-size: 18px; }
+.field { display: flex; align-items: center; gap: 6px; margin: 8px 0; flex-wrap: wrap; }
+.field > span:first-child { min-width: 150px; }
+.field input[type=number] { width: 80px; font: inherit; padding: 4px; }
+.field output { color: #9cf; font-size: 12px; width: 100%; padding-left: 156px; }
+.row { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+
+#logPanel {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; background: #111;
+  border-top: 2px solid #444; padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
+}
+#logPanel textarea {
+  width: 100%; height: 40vh; margin-top: 6px; background: #000; color: #8f8;
+  font: 11px/1.35 ui-monospace, Menlo, monospace; border: 1px solid #333; -webkit-user-select: text; user-select: text;
+}
+</style>
+
+<script>
+/* ================= Error log (own script tag, so it still works if the main script fails to parse) ================= */
+const BUILD = '2026-12-20 11:20 step 1';
+const LOG = []; let logErrors = 0;
+function log(msg, level) {
+  const t = new Date().toTimeString().slice(0, 8);
+  LOG.push(t + (level === 'error' ? ' ERR ' : ' ') + msg);
+  while (LOG.length > 20) LOG.shift();
+  if (level === 'error') logErrors++;
+  renderLog();
+}
+function logText() { return 'Build ' + BUILD + '\n' + navigator.userAgent + '\n' + LOG.join('\n'); }
+function renderLog() {
+  const ta = document.getElementById('logText'), b = document.getElementById('logBadge');
+  if (ta) ta.value = logText();
+  if (b) b.textContent = logErrors ? String(logErrors) : '';
+}
+window.addEventListener('error', e => log((e.message || 'error') + ' @' + String(e.filename || '').split('/').pop() + ':' + e.lineno + ':' + e.colno, 'error'));
+window.addEventListener('unhandledrejection', e => { const r = e.reason; log('Promise: ' + (r && (r.stack || r.message) || r), 'error'); });
+</script>
+</head>
+<body>
+<!-- ================= 2. HTML shell ================= -->
+<header id="bar">
+  <label class="btn" for="fileInput">Add photo</label>
+  <input class="vh" type="file" id="fileInput" accept="image/*" multiple>
+  <button class="btn" id="btnSettings">Settings</button>
+  <button class="btn primary" id="btnExport">Export</button>
+  <span class="grow"></span>
+  <button class="btn" id="btnLog">Log <span id="logBadge"></span></button>
+  <span id="build"></span>
+</header>
+<main id="work">
+  <div id="page"><div id="frames"></div><div id="trim"></div></div>
+</main>
+<footer id="info"></footer>
+<div id="toast"></div>
+
+<dialog id="dlgSettings">
+  <form method="dialog" id="formSettings">
+    <h2>Settings</h2>
+    <div class="field"><span>Month aspect W : H</span><input name="aspectW" type="number" step="any" min="1"> : <input name="aspectH" type="number" step="any" min="1"><output id="outMonth"></output></div>
+    <div class="field"><span>Cover aspect W : H</span><input name="coverAspectW" type="number" step="any" min="1"> : <input name="coverAspectH" type="number" step="any" min="1"><output id="outCover"></output></div>
+    <div class="field"><span>LOW below (source px)</span><input name="minLongEdge" type="number" step="1" min="0"></div>
+    <div class="field"><span>Background</span><input name="bg" type="color"></div>
+    <div class="field"><span>Preset gutter (x page W)</span><input name="gutter" type="number" step="0.005" min="0" max="0.2"></div>
+    <div class="field"><span>Snap distance (screen px)</span><input name="snapPx" type="number" step="1" min="0"></div>
+    <div class="row"><button class="btn" value="cancel">Cancel</button><button class="btn primary" type="button" id="btnApply">Apply</button></div>
+    <div class="row"><button class="btn danger" type="button" id="btnReset">Reset project...</button></div>
+  </form>
+</dialog>
+
+<div id="logPanel" hidden>
+  <div class="row" style="margin:0"><b>Log (last 20)</b><span class="grow"></span>
+    <button class="btn" id="logCopy">Copy</button><button class="btn" id="logClear">Clear</button><button class="btn" id="logClose">Close</button></div>
+  <textarea id="logText" readonly></textarea>
+</div>
+
+<script>
+'use strict';
+/* ================= 3. JS: constants and state ================= */
+const LONG_EDGE = 4032;              // export px on the long edge, every page
+const PREVIEW_EDGE = 2048, THUMB_EDGE = 300;
+const MAX_ZOOM = 8;                  // relative to cover fit
+const PAGE_IDS = ['00_cover', '01_jan', '02_feb', '03_mar', '04_apr', '05_may', '06_jun',
+                  '07_jul', '08_aug', '09_sep', '10_oct', '11_nov', '12_dec'];
+// 16x8 JPEG tagged EXIF orientation 6: decodes to 8x16 only if createImageBitmap applies orientation.
+const PROBE_B64 = '/9j/4AAQSkZJRgABAQAAAQABAAD/4QAiRXhpZgAATU0AKgAAAAgAAQESAAMAAAABAAYAAAAAAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P/wAARCAAIABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDFoooryz7w/9k=';
+
+function uid(p) { return p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+
+function newProject() {
+  return {
+    version: 1,
+    settings: { aspectW: 297, aspectH: 210, coverAspectW: 210, coverAspectH: 244,
+                minLongEdge: 3000, bg: '#ffffff', gutter: 0.02, snapPx: 8 },
+    images: {},
+    pages: PAGE_IDS.map(id => ({ id, frames: [{ id: uid('f'), x: 0, y: 0, w: 1, h: 1, image: null }] }))
+  };
+}
+
+let project = newProject();
+const state = { page: 1, sel: null, mode: 'photo', busy: false };  // step 1: page 01_jan, Photo mode only
+const previewURL = new Map();        // imageId -> object URL of its preview
+let els = {};
+let BITMAP_OPTS = { imageOrientation: 'from-image' };
+let BITMAP_ORIENTS = true;           // set by probe: does createImageBitmap(blob) apply EXIF orientation?
+
+/* ================= 4. Storage ================= */
+// Step 1: in memory only. Step 2 replaces this with IndexedDB behind the same interface.
+const memBlobs = new Map();
+const store = {
+  async putBlob(key, blob) { memBlobs.set(key, blob); },
+  async getBlob(key) { const b = memBlobs.get(key); if (!b) throw new Error('missing blob ' + key); return b; },
+  async delBlob(key) { memBlobs.delete(key); },
+  scheduleSave() {}
+};
+
+/* ================= 5. Image ingest ================= */
+async function probeOrientation() {
+  const bin = atob(PROBE_B64), u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  const blob = new Blob([u8], { type: 'image/jpeg' });
+  let bmp;
+  try { bmp = await createImageBitmap(blob, BITMAP_OPTS); }
+  catch (e) { BITMAP_OPTS = undefined; bmp = await createImageBitmap(blob); log('createImageBitmap rejects imageOrientation option: ' + e.message); }
+  BITMAP_ORIENTS = bmp.height > bmp.width;
+  bmp.close();
+  log('Probe: createImageBitmap ' + (BITMAP_ORIENTS ? 'applies' : 'IGNORES (app will rotate)') + ' EXIF orientation');
+}
+
+function decodeBitmap(blob) { return BITMAP_OPTS ? createImageBitmap(blob, BITMAP_OPTS) : createImageBitmap(blob); }
+
+// Orientation and raw (pre-rotation) size from the file itself. JPEG: EXIF + SOF. HEIC: irot + ispe of the primary item.
+async function readMeta(blob) {
+  const dv = new DataView(await blob.slice(0, 1 << 20).arrayBuffer());
+  try {
+    if (dv.getUint16(0) === 0xFFD8) return parseJpegMeta(dv);
+    if (str4(dv, 4) === 'ftyp') return parseHeifMeta(dv);
+  } catch (e) { log('metadata parse: ' + e.message); }
+  return { fmt: '?', orient: 1, rawW: 0, rawH: 0 };
+}
+function str4(dv, o) { return String.fromCharCode(dv.getUint8(o), dv.getUint8(o + 1), dv.getUint8(o + 2), dv.getUint8(o + 3)); }
+
+function parseJpegMeta(dv) {
+  let off = 2, orient = 1, rawW = 0, rawH = 0;
+  while (off + 4 <= dv.byteLength) {
+    if (dv.getUint8(off) !== 0xFF) break;
+    const m = dv.getUint8(off + 1);
+    if (m === 0xFF) { off++; continue; }
+    if (m === 0x01 || (m >= 0xD0 && m <= 0xD8)) { off += 2; continue; }
+    if (m === 0xD9 || m === 0xDA) break;
+    const len = dv.getUint16(off + 2);
+    if (m === 0xE1 && orient === 1 && dv.getUint32(off + 4) === 0x45786966) orient = exifOrientation(dv, off + 10);
+    if (m >= 0xC0 && m <= 0xCF && m !== 0xC4 && m !== 0xC8 && m !== 0xCC) { rawH = dv.getUint16(off + 5); rawW = dv.getUint16(off + 7); break; }
+    off += 2 + len;
+  }
+  return { fmt: 'jpeg', orient, rawW, rawH };
+}
+function exifOrientation(dv, t) {
+  const le = dv.getUint16(t) === 0x4949, ifd = t + dv.getUint32(t + 4, le), n = dv.getUint16(ifd, le);
+  for (let i = 0; i < n; i++) {
+    const e = ifd + 2 + i * 12;
+    if (dv.getUint16(e, le) === 0x0112) { const o = dv.getUint16(e + 8, le); return o >= 1 && o <= 8 ? o : 1; }
+  }
+  return 1;
+}
+
+function parseHeifMeta(dv) {
+  const box = o => {
+    let size = dv.getUint32(o), hdr = 8;
+    if (size === 1) { size = Number(dv.getBigUint64(o + 8)); hdr = 16; } else if (size === 0) size = dv.byteLength - o;
+    return { type: str4(dv, o + 4), size, hdr };
+  };
+  const kids = (start, end, fn) => { for (let o = start; o + 8 <= end;) { const b = box(o); if (b.size < 8) break; fn(b, o); o += b.size; } };
+  let meta = null;
+  kids(0, dv.byteLength, (b, o) => { if (!meta && b.type === 'meta') meta = { s: o + b.hdr + 4, e: Math.min(o + b.size, dv.byteLength) }; });
+  if (!meta) return { fmt: 'heif', orient: 1, rawW: 0, rawH: 0 };
+  let primary = 1, ipco = null, ipma = null;
+  kids(meta.s, meta.e, (b, o) => {
+    if (b.type === 'pitm') primary = dv.getUint8(o + 8) === 0 ? dv.getUint16(o + 12) : dv.getUint32(o + 12);
+    if (b.type === 'iprp') kids(o + 8, o + b.size, (c, p) => {
+      if (c.type === 'ipco') ipco = { s: p + 8, e: p + c.size };
+      if (c.type === 'ipma') ipma = p;
+    });
+  });
+  if (!ipco || ipma === null) return { fmt: 'heif', orient: 1, rawW: 0, rawH: 0 };
+  const props = [];
+  kids(ipco.s, ipco.e, (c, p) => props.push({ type: c.type, at: p }));
+  const ver = dv.getUint8(ipma + 8), flags = dv.getUint32(ipma + 8) & 0xFFFFFF;
+  let o = ipma + 12; const count = dv.getUint32(o); o += 4;
+  let idx = [];
+  for (let i = 0; i < count; i++) {
+    const id = ver < 1 ? dv.getUint16(o) : dv.getUint32(o); o += ver < 1 ? 2 : 4;
+    const n = dv.getUint8(o); o += 1; const list = [];
+    for (let j = 0; j < n; j++) {
+      if (flags & 1) { list.push(dv.getUint16(o) & 0x7FFF); o += 2; } else { list.push(dv.getUint8(o) & 0x7F); o += 1; }
+    }
+    if (id === primary) idx = list;
+  }
+  let rawW = 0, rawH = 0, angle = 0, mirror = false;
+  for (const k of idx) {
+    const p = props[k - 1]; if (!p) continue;
+    if (p.type === 'ispe') { rawW = dv.getUint32(p.at + 12); rawH = dv.getUint32(p.at + 16); }
+    if (p.type === 'irot') angle = dv.getUint8(p.at + 8) & 3;     // anticlockwise, x90 degrees
+    if (p.type === 'imir') mirror = true;
+  }
+  if (mirror) log('HEIF mirror (imir) present; ignored');
+  return { fmt: 'heif', orient: [1, 8, 3, 6][angle], rawW, rawH };
+}
+
+// Draw the rect (sx,sy,sw,sh), given in ORIENTED source px, into the dest rect.
+// o = EXIF orientation still to apply (1 = bitmap already upright).
+function drawOriented(ctx, bmp, o, sx, sy, sw, sh, dx, dy, dw, dh) {
+  if (o === 1) { ctx.drawImage(bmp, sx, sy, sw, sh, dx, dy, dw, dh); return; }
+  const W = bmp.width, H = bmp.height;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(dx, dy, dw, dh); ctx.clip();
+  ctx.translate(dx, dy); ctx.scale(dw / sw, dh / sh); ctx.translate(-sx, -sy);
+  switch (o) {                        // raw (x,y) -> oriented (u,v)
+    case 2: ctx.transform(-1, 0, 0, 1, W, 0); break;
+    case 3: ctx.transform(-1, 0, 0, -1, W, H); break;
+    case 4: ctx.transform(1, 0, 0, -1, 0, H); break;
+    case 5: ctx.transform(0, 1, 1, 0, 0, 0); break;
+    case 6: ctx.transform(0, 1, -1, 0, H, 0); break;
+    case 7: ctx.transform(0, -1, -1, 0, H, W); break;
+    case 8: ctx.transform(0, -1, 1, 0, 0, W); break;
+  }
+  ctx.drawImage(bmp, 0, 0);
+  ctx.restore();
+}
+
+// Orientation the app must still apply to this freshly decoded bitmap.
+function orientToFix(meta, bmp) {
+  if (meta.orient === 1) return 1;
+  if (meta.orient >= 5 && meta.rawW && meta.rawW !== meta.rawH) {
+    if (bmp.width === meta.rawH && bmp.height === meta.rawW) return 1;           // decoder rotated it
+    if (bmp.width === meta.rawW && bmp.height === meta.rawH) return meta.orient; // decoder did not
+  }
+  return BITMAP_ORIENTS ? 1 : meta.orient;
+}
+
+function canvasBlob(cv, type, q) {
+  return new Promise((res, rej) => cv.toBlob(b => b ? res(b) : rej(new Error('toBlob failed ' + cv.width + 'x' + cv.height)), type, q));
+}
+
+async function ingestFile(file) {
+  const t0 = performance.now();
+  const meta = await readMeta(file);
+  const bmp = await decodeBitmap(file);
+  let rec;
+  try {
+    const fix = orientToFix(meta, bmp);
+    const srcW = fix >= 5 ? bmp.height : bmp.width, srcH = fix >= 5 ? bmp.width : bmp.height;
+    const s = Math.min(1, PREVIEW_EDGE / Math.max(srcW, srcH));
+    const pv = document.createElement('canvas');
+    pv.width = Math.max(1, Math.round(srcW * s)); pv.height = Math.max(1, Math.round(srcH * s));
+    const pc = pv.getContext('2d'); pc.imageSmoothingQuality = 'high';
+    drawOriented(pc, bmp, fix, 0, 0, srcW, srcH, 0, 0, pv.width, pv.height);
+    const preview = await canvasBlob(pv, 'image/jpeg', 0.85);
+    const ts = Math.min(1, THUMB_EDGE / Math.max(srcW, srcH)), th = document.createElement('canvas');
+    th.width = Math.max(1, Math.round(srcW * ts)); th.height = Math.max(1, Math.round(srcH * ts));
+    const tc = th.getContext('2d'); tc.imageSmoothingQuality = 'high';
+    tc.drawImage(pv, 0, 0, th.width, th.height);
+    const thumb = await canvasBlob(th, 'image/jpeg', 0.8);
+    pv.width = pv.height = th.width = th.height = 0;
+    const id = uid('i');
+    const swap = meta.orient >= 5;
+    rec = { id, name: file.name || 'photo', bytes: file.size, srcW, srcH,
+            blobKey: id + '_o', previewKey: id + '_p', thumbKey: id + '_t',
+            orient: fix,                                   // orientation the app applies at export
+            fileW: swap ? meta.rawH : meta.rawW, fileH: swap ? meta.rawW : meta.rawH };
+    await store.putBlob(rec.blobKey, file);
+    await store.putBlob(rec.previewKey, preview);
+    await store.putBlob(rec.thumbKey, thumb);
+    previewURL.set(id, URL.createObjectURL(preview));
+    project.images[id] = rec;
+    log('Loaded ' + rec.name + ' (' + meta.fmt + '): decoded ' + bmp.width + 'x' + bmp.height +
+        ', source ' + srcW + 'x' + srcH + ', file ' + (rec.fileW ? rec.fileW + 'x' + rec.fileH : '?') +
+        ', EXIF orient ' + meta.orient + (meta.orient === 1 ? '' : fix === 1 ? ' (browser rotated)' : ' (app rotates)') +
+        ', ' + Math.round(performance.now() - t0) + ' ms');
+  } finally { bmp.close(); }
+  return rec;
+}
+
+/* ================= 6. Geometry ================= */
+function pageAspect(page) {
+  const s = project.settings;
+  return page.id === '00_cover' ? s.coverAspectW / s.coverAspectH : s.aspectW / s.aspectH;
+}
+function sizeForAspect(a) { return a >= 1 ? { pxW: LONG_EDGE, pxH: Math.round(LONG_EDGE / a) } : { pxW: Math.round(LONG_EDGE * a), pxH: LONG_EDGE }; }
+function pageSize(page) { return sizeForAspect(pageAspect(page)); }
+function frameAspect(page, f) { const { pxW, pxH } = pageSize(page); return (f.w * pxW) / (f.h * pxH); }
+// Largest crop (source fractions) whose pixel aspect is A: the cover fit, zoom 1.
+function maxCrop(img, A) { const sA = img.srcW / img.srcH; return sA > A ? { w: A / sA, h: 1 } : { w: 1, h: sA / A }; }
+function clampCrop(c) { c.x = clamp(c.x, 0, 1 - c.w); c.y = clamp(c.y, 0, 1 - c.h); return c; }
+function makeCrop(img, A, cx, cy, zoom) {
+  const m = maxCrop(img, A), z = clamp(zoom, 1, MAX_ZOOM), w = m.w / z, h = m.h / z;
+  return clampCrop({ x: cx - w / 2, y: cy - h / 2, w, h });
+}
+function cropZoom(img, A, c) { return maxCrop(img, A).w / c.w; }
+// Same centre and relative zoom at a new frame aspect (resize, settings change, swap).
+function refitCrop(img, oldA, newA, c) { return makeCrop(img, newA, c.x + c.w / 2, c.y + c.h / 2, cropZoom(img, oldA, c)); }
+function panCrop(c, dxF, dyF) { return clampCrop({ x: c.x - dxF * c.w, y: c.y - dyF * c.h, w: c.w, h: c.h }); }
+// Zoom by factor about the point (u,v), given as fractions of the frame.
+function zoomCropAt(img, A, c, factor, u, v) {
+  const m = maxCrop(img, A), w = clamp(c.w / factor, m.w / MAX_ZOOM, m.w), h = w * m.h / m.w;
+  const sx = c.x + u * c.w, sy = c.y + v * c.h;
+  return clampCrop({ x: sx - u * w, y: sy - v * h, w, h });
+}
+function isLow(img) { return Math.max(img.srcW, img.srcH) < project.settings.minLongEdge; }
+
+/* ================= 7. Editor rendering (DOM) ================= */
+function curPage() { return project.pages[state.page]; }
+function frameById(id) { return curPage().frames.find(f => f.id === id) || null; }
+function selFrame() { return state.sel ? frameById(state.sel) : null; }
+function frameEl(id) { return els.frames.querySelector('.frame[data-id="' + id + '"]'); }
+
+function layoutPage() {
+  const a = pageAspect(curPage()), W = els.work.clientWidth, H = els.work.clientHeight;
+  let w = W / 1.4, h = w / a;                  // page + 20% on each side fits the work area
+  if (h > H / 1.4) { h = H / 1.4; w = h * a; }
+  Object.assign(els.page.style, { width: w + 'px', height: h + 'px', left: (W - w) / 2 + 'px', top: (H - h) / 2 + 'px' });
+}
+
+function renderPage() {
+  layoutPage();
+  els.page.style.background = project.settings.bg;
+  els.frames.replaceChildren(...curPage().frames.map(f => {
+    const d = document.createElement('div'); d.className = 'frame'; d.dataset.id = f.id;
+    const img = document.createElement('img'); img.draggable = false; img.alt = '';
+    const hint = document.createElement('div'); hint.className = 'hint'; hint.textContent = 'Add photo';
+    d.append(img, hint);
+    updateFrameEl(d, f);
+    return d;
+  }));
+  renderInfo();
+}
+
+function updateFrameEl(d, f) {
+  Object.assign(d.style, { left: f.x * 100 + '%', top: f.y * 100 + '%', width: f.w * 100 + '%', height: f.h * 100 + '%' });
+  d.classList.toggle('sel', state.sel === f.id);
+  d.classList.toggle('photo', state.mode === 'photo');
+  const img = d.firstChild, hint = d.lastChild;
+  if (f.image) {
+    const url = previewURL.get(f.image.ref) || '';
+    if (img.getAttribute('src') !== url) img.src = url;
+    const c = f.image.crop;
+    Object.assign(img.style, { width: 100 / c.w + '%', height: 100 / c.h + '%', left: -c.x / c.w * 100 + '%', top: -c.y / c.h * 100 + '%' });
+    img.hidden = false; hint.hidden = true;
+  } else { img.hidden = true; hint.hidden = false; }
+}
+function updateFrame(f) { const d = frameEl(f.id); if (d) updateFrameEl(d, f); }
+
+function selectFrame(id) {
+  state.sel = id;
+  for (const d of els.frames.children) d.classList.toggle('sel', d.dataset.id === id);
+  renderInfo();
+}
+
+function renderInfo() {
+  const page = curPage(), { pxW, pxH } = pageSize(page), f = selFrame();
+  const x = '\u00d7', dot = ' \u00b7 ';
+  els.info.textContent = page.id + dot + 'export ' + pxW + x + pxH + ' px';
+  if (f && f.image) {
+    const im = project.images[f.image.ref];
+    els.info.textContent += '  |  ' + im.name + dot + 'source ' + im.srcW + x + im.srcH + ' px' +
+      (im.fileW ? ' (file ' + im.fileW + x + im.fileH + ')' : '') + dot + (im.bytes / 1048576).toFixed(1) + ' MB' +
+      dot + 'zoom ' + cropZoom(im, frameAspect(page, f), f.image.crop).toFixed(2) + x + ' ';
+    if (isLow(im)) { const s = document.createElement('span'); s.className = 'low'; s.textContent = 'LOW'; els.info.append(s); }
+  }
+}
+
+let toastTimer = 0;
+function toast(msg, ms) {
+  els.toast.textContent = msg; els.toast.classList.add('show');
+  clearTimeout(toastTimer);
+  if (ms !== 0) toastTimer = setTimeout(() => els.toast.classList.remove('show'), ms || 2500);
+}
+function setBusy(on, msg) {
+  state.busy = on;
+  for (const id of ['btnSettings', 'btnExport']) els[id].disabled = on;
+  els.fileInput.disabled = on;
+  if (on) toast(msg, 0); else els.toast.classList.remove('show');
+}
+function changed() { store.scheduleSave(); }
+
+function placeImage(page, f, imgId) {
+  f.image = { ref: imgId, crop: makeCrop(project.images[imgId], frameAspect(page, f), 0.5, 0.5, 1) };
+}
+// Step 1 has no pool yet, so drop images no frame uses.
+async function dropUnusedImages() {
+  const used = new Set();
+  for (const p of project.pages) for (const f of p.frames) if (f.image) used.add(f.image.ref);
+  for (const id of Object.keys(project.images)) {
+    if (used.has(id)) continue;
+    const im = project.images[id];
+    await store.delBlob(im.blobKey); await store.delBlob(im.previewKey); await store.delBlob(im.thumbKey);
+    URL.revokeObjectURL(previewURL.get(id)); previewURL.delete(id);
+    delete project.images[id];
+  }
+}
+
+async function addFiles(files) {
+  const file = [...files].find(f => /^image\//.test(f.type) || /\.(heic|heif|jpe?g|png)$/i.test(f.name));
+  if (!file) { toast('No image in that drop'); return; }
+  if (files.length > 1) toast('Step 1 uses the first photo only');
+  setBusy(true, 'Loading ' + file.name + '...');
+  try {
+    const rec = await ingestFile(file);
+    const page = curPage(), f = selFrame() || page.frames[0];
+    placeImage(page, f, rec.id);
+    await dropUnusedImages();
+    state.sel = f.id;
+    renderPage(); changed();
+  } finally { setBusy(false); }
+}
+
+/* ================= 8. Gestures ================= */
+const ptrs = new Map();                // pointerId -> {x, y}
+let gest = null;
+
+function frameRect(f) { return frameEl(f.id).getBoundingClientRect(); }
+function startGesture() {
+  const f = selFrame(); if (!f) { gest = null; return; }
+  const rect = frameRect(f), pts = [...ptrs.values()];
+  if (pts.length >= 2) {
+    const [a, b] = pts;
+    gest = { id: f.id, rect, pinch: true, dist: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+  } else if (pts.length === 1) gest = { id: f.id, rect, pinch: false, x: pts[0].x, y: pts[0].y };
+  else gest = null;
+}
+function onDown(e) {
+  if (state.busy || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  e.preventDefault();
+  try { els.work.setPointerCapture(e.pointerId); } catch (_) {}
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (ptrs.size === 1) { const fe = e.target.closest('.frame'); selectFrame(fe ? fe.dataset.id : null); }
+  startGesture();
+}
+function onMove(e) {
+  if (!ptrs.has(e.pointerId)) return;
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (!gest) return;
+  const f = frameById(gest.id); if (!f) return;
+  const pts = [...ptrs.values()];
+  if (gest.pinch && pts.length >= 2) {
+    const [a, b] = pts, dist = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    if (state.mode === 'photo' && gest.dist > 0) photoPinch(f, gest.rect, dist / gest.dist, mx, my, mx - gest.mx, my - gest.my);
+    gest.dist = dist; gest.mx = mx; gest.my = my;
+  } else if (!gest.pinch) {
+    const dx = e.clientX - gest.x, dy = e.clientY - gest.y;
+    gest.x = e.clientX; gest.y = e.clientY;
+    if (state.mode === 'photo') photoPan(f, dx / gest.rect.width, dy / gest.rect.height);
+  }
+}
+function onUp(e) {
+  if (!ptrs.delete(e.pointerId)) return;
+  startGesture();
+}
+
+function photoPan(f, dxF, dyF) {
+  if (!f.image) return;
+  f.image.crop = panCrop(f.image.crop, dxF, dyF);
+  updateFrame(f); changed();
+}
+function zoomFrame(f, factor, u, v) {
+  if (!f.image) return;
+  const img = project.images[f.image.ref];
+  f.image.crop = zoomCropAt(img, frameAspect(curPage(), f), f.image.crop, factor, u, v);
+  updateFrame(f); renderInfo(); changed();
+}
+function photoPinch(f, rect, factor, mx, my, pdx, pdy) {
+  if (!f.image) return;
+  f.image.crop = panCrop(f.image.crop, pdx / rect.width, pdy / rect.height);
+  zoomFrame(f, factor, (mx - rect.left) / rect.width, (my - rect.top) / rect.height);
+}
+
+function onWheel(e) {
+  e.preventDefault();
+  if (state.busy) return;
+  const fe = e.target.closest('.frame');
+  if (fe && fe.dataset.id !== state.sel) selectFrame(fe.dataset.id);
+  const f = selFrame(); if (!f || !f.image || state.mode !== 'photo') return;
+  const r = frameRect(f), dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
+  zoomFrame(f, Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.002)), (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+}
+
+let gScale = 1;                          // Safari trackpad pinch (GestureEvent)
+function onGestureStart(e) { e.preventDefault(); gScale = 1; }
+function onGestureChange(e) {
+  e.preventDefault();
+  const factor = e.scale / gScale; gScale = e.scale;
+  if (ptrs.size >= 2 || state.busy) return;   // touch pinch is handled by pointer events
+  const f = selFrame(); if (!f || !f.image || state.mode !== 'photo') return;
+  const r = frameRect(f);
+  const u = typeof e.clientX === 'number' ? (e.clientX - r.left) / r.width : 0.5;
+  const v = typeof e.clientY === 'number' ? (e.clientY - r.top) / r.height : 0.5;
+  zoomFrame(f, factor, u, v);
+}
+
+/* ================= 9. Export ================= */
+async function renderPageBlob(page, index, t0) {
+  const { pxW, pxH } = pageSize(page);
+  const cv = document.createElement('canvas'); cv.width = pxW; cv.height = pxH;
+  const ctx = cv.getContext('2d');
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.fillStyle = project.settings.bg; ctx.fillRect(0, 0, pxW, pxH);
+  for (const f of page.frames) {
+    if (!f.image) continue;
+    const im = project.images[f.image.ref];
+    const bmp = await decodeBitmap(await store.getBlob(im.blobKey));
+    try {
+      // Guard: if this decode came out upright already, don't rotate again.
+      const o = (im.orient >= 5 && bmp.width === im.srcW && bmp.height === im.srcH && im.srcW !== im.srcH) ? 1 : im.orient;
+      const W = o >= 5 ? bmp.height : bmp.width, H = o >= 5 ? bmp.width : bmp.height;
+      if (W !== im.srcW || H !== im.srcH) log(page.id + ': full decode ' + W + 'x' + H + ' differs from source ' + im.srcW + 'x' + im.srcH, 'error');
+      const c = f.image.crop;
+      const L = Math.round(f.x * pxW), T = Math.round(f.y * pxH), R = Math.round((f.x + f.w) * pxW), B = Math.round((f.y + f.h) * pxH);
+      const sx = c.x * W, sy = c.y * H, sw = Math.min(c.w * W, W - sx), sh = Math.min(c.h * H, H - sy);
+      drawOriented(ctx, bmp, o, sx, sy, sw, sh, L, T, R - L, B - T);
+    } finally { bmp.close(); }
+  }
+  const jpeg = await canvasBlob(cv, 'image/jpeg', 0.95);
+  cv.width = 0; cv.height = 0;
+  return addExif(jpeg, new Date(t0 + index * 1000));
+}
+
+// Minimal EXIF APP1: IFD0 Orientation=1, DateTime; Exif IFD DateTimeOriginal, DateTimeDigitized, ColorSpace=sRGB.
+function exifSegment(date) {
+  const p = n => String(n).padStart(2, '0');
+  const ds = date.getFullYear() + ':' + p(date.getMonth() + 1) + ':' + p(date.getDate()) + ' ' +
+             p(date.getHours()) + ':' + p(date.getMinutes()) + ':' + p(date.getSeconds()) + '\0';   // 20 bytes
+  const TIFF = 152, seg = new Uint8Array(10 + TIFF), dv = new DataView(seg.buffer), t = 10;
+  dv.setUint16(0, 0xFFE1); dv.setUint16(2, 8 + TIFF);
+  seg.set([0x45, 0x78, 0x69, 0x66, 0, 0], 4);                 // "Exif\0\0"
+  dv.setUint16(t, 0x4D4D); dv.setUint16(t + 2, 42); dv.setUint32(t + 4, 8);   // big-endian TIFF, IFD0 at 8
+  const ent = (at, tag, type, count, val) => {
+    dv.setUint16(t + at, tag); dv.setUint16(t + at + 2, type); dv.setUint32(t + at + 4, count);
+    if (type === 3) dv.setUint16(t + at + 8, val); else dv.setUint32(t + at + 8, val);
+  };
+  const str = (at, s) => { for (let i = 0; i < s.length; i++) seg[t + at + i] = s.charCodeAt(i); };
+  dv.setUint16(t + 8, 3);                                     // IFD0: 8..49
+  ent(10, 0x0112, 3, 1, 1);                                   // Orientation = 1
+  ent(22, 0x0132, 2, 20, 50);                                 // DateTime -> 50
+  ent(34, 0x8769, 4, 1, 70);                                  // Exif IFD -> 70
+  dv.setUint32(t + 46, 0);
+  str(50, ds);
+  dv.setUint16(t + 70, 3);                                    // Exif IFD: 70..111
+  ent(72, 0x9003, 2, 20, 112);                                // DateTimeOriginal -> 112
+  ent(84, 0x9004, 2, 20, 132);                                // DateTimeDigitized -> 132
+  ent(96, 0xA001, 3, 1, 1);                                   // ColorSpace = sRGB
+  dv.setUint32(t + 108, 0);
+  str(112, ds); str(132, ds);
+  return seg;
+}
+async function addExif(jpeg, date) {
+  const src = new Uint8Array(await jpeg.arrayBuffer());
+  if (src[0] !== 0xFF || src[1] !== 0xD8) throw new Error('encoder did not return a JPEG');
+  let off = 2;                                                // drop a leading JFIF APP0 / Exif APP1
+  while (src[off] === 0xFF && (src[off + 1] === 0xE0 || src[off + 1] === 0xE1)) {
+    const id = String.fromCharCode(src[off + 4], src[off + 5], src[off + 6], src[off + 7]);
+    if (id !== 'JFIF' && id !== 'Exif') break;
+    off += 2 + ((src[off + 2] << 8) | src[off + 3]);
+  }
+  const app1 = exifSegment(date), out = new Uint8Array(2 + app1.length + src.length - off);
+  out[0] = 0xFF; out[1] = 0xD8; out.set(app1, 2); out.set(src.subarray(off), 2 + app1.length);
+  return new Blob([out], { type: 'image/jpeg' });
+}
+
+function download(blob, name) {
+  const a = document.createElement('a'), url = URL.createObjectURL(blob);
+  a.href = url; a.download = name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+async function exportCurrent() {
+  const page = curPage(), idx = project.pages.indexOf(page);
+  const t0 = Math.floor(Date.now() / 1000) * 1000;
+  setBusy(true, 'Rendering ' + page.id + '...');
+  try {
+    const ts = performance.now(), blob = await renderPageBlob(page, idx, t0), { pxW, pxH } = pageSize(page);
+    log('Exported ' + page.id + '.jpg ' + pxW + 'x' + pxH + ', ' + (blob.size / 1048576).toFixed(1) + ' MB, ' + Math.round(performance.now() - ts) + ' ms');
+    download(blob, page.id + '.jpg');
+  } finally { setBusy(false); }
+}
+
+/* ================= 10. Boot ================= */
+function safe(fn) {
+  return async (...a) => {
+    try { await fn(...a); }
+    catch (e) { log((e && (e.stack || e.message)) || String(e), 'error'); toast('Error: ' + (e && e.message || e) + ' (see Log)', 5000); }
+  };
+}
+
+function openSettings() {
+  const f = els.formSettings, s = project.settings;
+  for (const k of Object.keys(s)) if (f.elements[k]) f.elements[k].value = s[k];
+  updateSettingsOut();
+  els.dlgSettings.showModal();
+}
+function readSettingsForm() {
+  const f = els.formSettings.elements, n = k => parseFloat(f[k].value);
+  return { aspectW: n('aspectW'), aspectH: n('aspectH'), coverAspectW: n('coverAspectW'), coverAspectH: n('coverAspectH'),
+           minLongEdge: n('minLongEdge'), bg: f.bg.value, gutter: n('gutter'), snapPx: n('snapPx') };
+}
+function updateSettingsOut() {
+  const s = readSettingsForm(), x = ' \u00d7 ';
+  const m = s.aspectW > 0 && s.aspectH > 0 ? sizeForAspect(s.aspectW / s.aspectH) : null;
+  const c = s.coverAspectW > 0 && s.coverAspectH > 0 ? sizeForAspect(s.coverAspectW / s.coverAspectH) : null;
+  els.outMonth.textContent = m ? 'Months export ' + m.pxW + x + m.pxH + ' px' : 'invalid';
+  els.outCover.textContent = c ? 'Cover export ' + c.pxW + x + c.pxH + ' px' : 'invalid';
+}
+function applySettings() {
+  const s = readSettingsForm();
+  const bad = ['aspectW', 'aspectH', 'coverAspectW', 'coverAspectH'].some(k => !(s[k] > 0)) ||
+              !(s.minLongEdge >= 0) || !(s.gutter >= 0 && s.gutter < 0.5) || !(s.snapPx >= 0);
+  if (bad) { toast('Check the numbers'); return; }
+  const oldA = new Map();
+  for (const p of project.pages) for (const f of p.frames) if (f.image) oldA.set(f, frameAspect(p, f));
+  Object.assign(project.settings, s);
+  for (const p of project.pages) for (const f of p.frames) {
+    if (!f.image) continue;
+    f.image.crop = refitCrop(project.images[f.image.ref], oldA.get(f), frameAspect(p, f), f.image.crop);
+  }
+  els.dlgSettings.close();
+  renderPage(); changed();
+  log('Settings: months ' + project.settings.aspectW + ':' + project.settings.aspectH + ', cover ' +
+      project.settings.coverAspectW + ':' + project.settings.coverAspectH);
+}
+async function resetProject() {
+  if (!confirm('Reset the project? This removes every photo and layout.')) return;
+  for (const k of [...memBlobs.keys()]) await store.delBlob(k);
+  for (const u of previewURL.values()) URL.revokeObjectURL(u);
+  previewURL.clear();
+  project = newProject();
+  state.sel = curPage().frames[0].id;
+  els.dlgSettings.close();
+  renderPage(); changed();
+  log('Project reset');
+}
+
+async function copyLog() {
+  const text = logText();
+  try { await navigator.clipboard.writeText(text); toast('Log copied'); }
+  catch (_) {
+    els.logText.focus(); els.logText.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch (__) {}
+    toast(ok ? 'Log copied' : 'Select the text and copy it');
+  }
+}
+
+async function boot() {
+  for (const id of ['work', 'page', 'frames', 'info', 'toast', 'fileInput', 'btnSettings', 'btnExport', 'btnLog',
+                    'build', 'dlgSettings', 'formSettings', 'btnApply', 'btnReset', 'outMonth', 'outCover',
+                    'logPanel', 'logText', 'logCopy', 'logClear', 'logClose']) els[id] = document.getElementById(id);
+  els.build.textContent = BUILD;
+  renderLog();
+
+  els.fileInput.addEventListener('change', safe(async () => { const fl = [...els.fileInput.files]; els.fileInput.value = ''; if (fl.length) await addFiles(fl); }));
+  document.addEventListener('dragover', e => e.preventDefault());
+  document.addEventListener('drop', safe(async e => {
+    e.preventDefault();
+    if (state.busy) return;
+    const fl = e.dataTransfer ? [...e.dataTransfer.files] : [];
+    if (fl.length) await addFiles(fl); else toast('Nothing droppable (try dragging the photo to Finder first)');
+  }));
+  els.btnExport.addEventListener('click', safe(exportCurrent));
+  els.btnSettings.addEventListener('click', safe(openSettings));
+  els.btnApply.addEventListener('click', safe(applySettings));
+  els.btnReset.addEventListener('click', safe(resetProject));
+  els.formSettings.addEventListener('input', updateSettingsOut);
+  els.btnLog.addEventListener('click', () => { els.logPanel.hidden = !els.logPanel.hidden; renderLog(); });
+  els.logClose.addEventListener('click', () => { els.logPanel.hidden = true; });
+  els.logClear.addEventListener('click', () => { LOG.length = 0; logErrors = 0; renderLog(); });
+  els.logCopy.addEventListener('click', safe(copyLog));
+
+  const w = els.work;
+  w.addEventListener('pointerdown', safe(onDown));
+  w.addEventListener('pointermove', safe(onMove));
+  w.addEventListener('pointerup', onUp);
+  w.addEventListener('pointercancel', onUp);
+  w.addEventListener('lostpointercapture', onUp);
+  w.addEventListener('wheel', safe(onWheel), { passive: false });
+  document.addEventListener('gesturestart', onGestureStart, { passive: false });
+  document.addEventListener('gesturechange', safe(onGestureChange), { passive: false });
+  document.addEventListener('gestureend', e => e.preventDefault(), { passive: false });
+  window.addEventListener('resize', () => renderPage());
+
+  state.sel = curPage().frames[0].id;
+  renderPage();
+  try { await probeOrientation(); } catch (e) { log('Probe failed: ' + e.message, 'error'); }
+  log('Boot ' + BUILD + (window.isSecureContext ? '' : ' (not a secure context)'));
+}
+
+// Test hook (harmless in production)
+window.__pc = { get project() { return project; }, state, drawOriented, maxCrop, frameAspect, pageSize, exifSegment, addExif };
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', safe(boot)); else safe(boot)();
+</script>
+</body>
+</html>
