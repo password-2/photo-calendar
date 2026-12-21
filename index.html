@@ -169,7 +169,7 @@ dialog h2 { margin: 0 0 12px; font-size: 18px; }
 
 <script>
 /* ================= Error log (own script tag, so it still works if the main script fails to parse) ================= */
-const BUILD = '2026-12-20 23:45 v1.2';
+const BUILD = '2026-12-21 00:35 v1.3';
 // The log is kept in localStorage, so it survives a tab crash or reload.
 const LOG = [], LOG_KEY = 'pc_log', BUSY_KEY = 'pc_busy';
 function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
@@ -954,7 +954,8 @@ async function replaceEverywhere(id, file) {
   } finally { setBusy(false); }
   if (lowImages().length) { renderOriginals(); els.dlgOriginals.showModal(); }
 }
-function lowImages() { return Object.values(project.images).filter(isLow); }
+// Low-res photos that are on a page: unused ones in the tray don't need originals.
+function lowImages() { return Object.values(project.images).filter(im => isLow(im) && useCount(im.id) > 0); }
 function renderOriginalsButton() {
   const n = lowImages().length;
   els.btnOriginals.disabled = !n || state.busy; els.btnOriginals.textContent = n ? 'Originals ' + n : 'Originals';
@@ -965,17 +966,17 @@ function usedOn(id) {
   return out;
 }
 function renderOriginals() {
-  const list = lowImages();
+  const list = lowImages().sort((a, b) => (a.taken ? 0 : 1) - (b.taken ? 0 : 1) || (a.taken || '').localeCompare(b.taken || ''));
   els.origHint.textContent = list.length
-    ? 'Below ' + project.settings.minLongEdge + ' px on the long edge (WhatsApp or old shared-album copies). AirDrop the original to this phone, then tap Replace: every frame using it updates and keeps its framing.'
-    : 'No low-res photos left.';
+    ? 'Photos on your pages below ' + project.settings.minLongEdge + ' px on the long edge (WhatsApp or old shared-album copies), oldest first. Find each original in Photos by its date taken, AirDrop it to this phone, then tap Replace: every frame using it updates and keeps its framing.'
+    : 'No low-res photos left on your pages.';
   els.origList.replaceChildren(...list.map(im => {
     const row = document.createElement('div'); row.className = 'origrow';
     const img = document.createElement('img'); img.src = thumbURL.get(im.id) || ''; img.alt = '';
     const d = document.createElement('div'), on = usedOn(im.id);
-    d.append(im.name, document.createElement('br'));
-    const sm = document.createElement('small'); sm.textContent = im.srcW + '\u00d7' + im.srcH + ' px \u00b7 ' + (on.length ? 'on ' + on.join(', ') : 'not used yet');
-    d.append(sm);
+    const tk = document.createElement('b'); tk.textContent = im.taken ? 'Taken ' + takenLabel(im.taken) + ', ' + im.taken.slice(11, 16) : 'Date taken unknown';
+    const sm = document.createElement('small'); sm.textContent = im.name + ' \u00b7 ' + im.srcW + '\u00d7' + im.srcH + ' px \u00b7 on ' + on.join(', ');
+    d.append(tk, document.createElement('br'), sm);
     const b = document.createElement('button'); b.className = 'btn primary'; b.textContent = 'Replace';
     b.addEventListener('click', () => startReplaceImage(im.id));
     row.append(img, d, b); return row;

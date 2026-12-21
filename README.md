@@ -27,8 +27,9 @@ IndexedDB on the device you use (no sync between phone and Mac).
   cell. **Gutter** gives each photo half a gutter (background colour) on every
   edge inside the page, so touching photos show one full gutter; nothing at the trim.
 - Red **LOW** = source long edge below 3000 px (WhatsApp / old shared-album copy).
-  AirDrop the original, then **Originals** -> Replace: every frame using it updates
-  in place, framing kept.
+  **Originals** lists the LOW photos that are on a page (unused tray photos are left
+  out), oldest first, with the date and time taken to find each one in Photos.
+  AirDrop the original, then Replace: every frame using it updates in place, framing kept.
 - **Replace** swaps the photo in one frame, keeping the framing (refits if the
   shape differs). **Undo / Redo** (Cmd+Z / Shift+Cmd+Z on the Mac).
 - **Export** -> Render all 13 (or this page) -> iPhone: Save 13 to Photos (share
